@@ -22,7 +22,7 @@ Works client-side only. If it's installed on the server too, it unlocks some ext
 
 ## For modpack makers
 
-- Add place names, buildings and areas to the map with JSON files in a resource pack
+- Add place names, buildings and areas to the map with JSON files in a resource pack: [how to add a location](docs/locations.md)
 
 Minecraft 1.21.1, NeoForge.
 
