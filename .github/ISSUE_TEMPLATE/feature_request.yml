@@ -1,0 +1,17 @@
+name: Suggestion
+description: An idea for Frontier Map
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Frontier Map is made for the Frontier Rails modpack first, so not every idea will fit. Coordinates, cave layers and teleporting are left out on purpose.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it be useful for?
