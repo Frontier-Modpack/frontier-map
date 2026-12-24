@@ -1,0 +1,235 @@
+package dev.carb.frontiermap.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import dev.carb.frontiermap.api.FrontierMapApi;
+import dev.carb.frontiermap.api.MapSight;
+import dev.carb.frontiermap.store.Waypoint;
+import dev.carb.frontiermap.terrain.ChunkColumns;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+public final class WorldSights {
+    private static final ResourceLocation WAYPOINT_ICON =
+            ResourceLocation.fromNamespaceAndPath("frontier_map", "textures/gui/icon/waypoint.png");
+    private static final float FOCUS = 0.08f, EDGE = 0.6f, NAME_FULL = 0.035f, NAME_GONE = 0.09f;
+    private static final double NEAR_GONE = 12, NEAR_FULL = 24;
+    private static final float MAX_ALPHA = 0.75f, MIN_SIZE = 3.5f, MAX_SIZE = 7f;
+    private static final int ART = 16;
+    private static final float ITEM_SCALE = 1.6f;
+    private static final int HEIGHT_EVERY = 20, COVER_EVERY = 10;
+    private static final int COVER_DEPTH = 8;
+    private static final float PRESENCE_STEP = 0.1f;
+    private static final double ABOVE_GROUND = 1.2;
+    private static final double HORIZON_LIFT = 0.06;
+    private static final float LIFT_FROM = 40, LIFT_FULL = 120;
+    private static final int MIN_TEXT_ALPHA = 8;
+
+    private static final Matrix4f VIEW = new Matrix4f(), PROJECTION = new Matrix4f();
+    private static final Vector4f POINT = new Vector4f();
+    private static double cameraX, cameraY, cameraZ;
+    private static boolean captured;
+
+    private static float screenX, screenY, fromCrosshair;
+    private static String nearestName;
+    private static float nearestX, nearestY, nearestDistance;
+
+    private static final Map<String, double[]> HEIGHTS = new HashMap<>();
+    private static final double GLIDE = 0.12;
+    private static boolean underground;
+    private static float presence = 1;
+    private static int ticks;
+
+    private WorldSights() {}
+
+    private static boolean wanted(Minecraft mc) {
+        return MapSettings.sightsShown() && FrontierMapApi.hudVisible() && !mc.options.hideGui && mc.screen == null
+                && mc.player != null && mc.level != null && mc.level.dimension() == Level.OVERWORLD;
+    }
+
+    public static void onRenderStage(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) return;
+        captured = wanted(Minecraft.getInstance());
+        if (!captured) return;
+        VIEW.set(event.getModelViewMatrix());
+        PROJECTION.set(event.getProjectionMatrix());
+        var camera = event.getCamera().getPosition();
+        cameraX = camera.x;
+        cameraY = camera.y;
+        cameraZ = camera.z;
+    }
+
+    public static void onTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!wanted(mc)) return;
+        ticks++;
+        if (ticks % COVER_EVERY == 0) underground = isUnderground(mc);
+        presence = Mth.clamp(presence + (underground ? -PRESENCE_STEP : PRESENCE_STEP), 0, 1);
+        if (ticks % HEIGHT_EVERY == 0) refreshHeights(mc);
+    }
+
+    private static boolean isUnderground(Minecraft mc) {
+        BlockPos eyes = BlockPos.containing(mc.player.getEyePosition());
+        return mc.level.getBrightness(LightLayer.SKY, eyes) == 0
+                && eyes.getY() < mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, eyes.getX(), eyes.getZ()) - COVER_DEPTH;
+    }
+
+    private static double[] state(String id) {
+        return HEIGHTS.computeIfAbsent(id, k -> new double[] {Double.NaN, Double.NaN});
+    }
+
+    public static void noteChunk(ChunkColumns chunk) {
+        List<Waypoint> shown = MapWaypoints.shown();
+        for (int i = 0; i < shown.size(); i++) {
+            Waypoint w = shown.get(i);
+            if ((w.x() >> 4) != chunk.chunkX() || (w.z() >> 4) != chunk.chunkZ()) continue;
+            state(w.id())[0] = chunk.heights()[(w.z() & 15) * 16 + (w.x() & 15)] + 1 + ABOVE_GROUND;
+        }
+    }
+
+    private static void refreshHeights(Minecraft mc) {
+        List<Waypoint> shown = MapWaypoints.shown();
+        for (int i = 0; i < shown.size(); i++) {
+            Waypoint w = shown.get(i);
+            if (mc.level.hasChunk(w.x() >> 4, w.z() >> 4))
+                state(w.id())[0] = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, w.x(), w.z()) + ABOVE_GROUND;
+        }
+    }
+
+    private static double heightOf(Waypoint w) {
+        double[] h = state(w.id());
+        if (Double.isNaN(h[1])) h[1] = Double.isNaN(h[0]) ? cameraY : h[0];
+        else if (!Double.isNaN(h[0])) {
+            h[1] += (h[0] - h[1]) * GLIDE;
+            if (Math.abs(h[0] - h[1]) < 0.05) h[1] = h[0];
+        }
+        return h[1];
+    }
+
+    public static void render(RenderGuiEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        boolean ready = captured && wanted(mc) && presence > 0;
+        captured = false;
+        if (!ready) return;
+        GuiGraphics g = event.getGuiGraphics();
+        float width = mc.getWindow().getGuiScaledWidth(), height = mc.getWindow().getGuiScaledHeight();
+        nearestName = null;
+        nearestDistance = Float.MAX_VALUE;
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        List<Waypoint> waypoints = MapWaypoints.shown();
+        for (int i = 0; i < waypoints.size(); i++) {
+            Waypoint w = waypoints.get(i);
+            double y = heightOf(w);
+            double near = Math.hypot(w.x() + 0.5 - cameraX, w.z() + 0.5 - cameraZ);
+            if (near < ROOF_RANGE && y - cameraY > ROOF_RISE) y = cameraY;
+            sign(g, w.x() + 0.5, y, w.z() + 0.5, w.name(), WAYPOINT_ICON, w.icon(), w.colour(), 0, width, height);
+        }
+        List<Supplier<List<MapSight>>> sources = FrontierMapApi.sightSources();
+        for (int s = 0; s < sources.size(); s++) {
+            List<MapSight> sights = sightsOf(sources.get(s));
+            for (int i = 0; i < sights.size(); i++) {
+                MapSight sight = sights.get(i);
+                if (sight == null) continue;
+                sign(g, sight.x(), sight.y(), sight.z(), sight.name(), sight.icon().texture(), null, 0xFFFFFF,
+                        sight.maxDistance(), width, height);
+            }
+        }
+        g.setColor(1, 1, 1, 1);
+        name(g, mc);
+        RenderSystem.disableBlend();
+    }
+
+    private static final double ROOF_RANGE = 32, ROOF_RISE = 4;
+    private static boolean sourceFailed;
+
+    private static List<MapSight> sightsOf(Supplier<List<MapSight>> source) {
+        try {
+            List<MapSight> sights = source.get();
+            return sights == null ? List.of() : sights;
+        } catch (RuntimeException e) {
+            if (!sourceFailed) {
+                sourceFailed = true;
+                com.mojang.logging.LogUtils.getLogger().error("A map sight source failed; it is skipped", e);
+            }
+            return List.of();
+        }
+    }
+
+    private static void sign(GuiGraphics g, double x, double y, double z, String name, ResourceLocation icon, String item, int colour,
+                             double maxDistance, float width, float height) {
+        double dx = x - cameraX, dz = z - cameraZ, flat = Math.sqrt(dx * dx + dz * dz);
+        y = Math.max(y, cameraY + flat * HORIZON_LIFT * smooth((float) flat, LIFT_FROM, LIFT_FULL));
+        float distance = (float) (Mth.clamp((flat - NEAR_GONE) / (NEAR_FULL - NEAR_GONE), 0, 1));
+        if (distance <= 0 || !project(dx, y - cameraY, dz, width, height) || fromCrosshair >= EDGE) return;
+        if (maxDistance > 0) {
+            if (flat >= maxDistance) return;
+            distance *= 1 - smooth((float) (flat / maxDistance), 0.8f, 1f);
+        }
+        float gaze = 1 - smooth(fromCrosshair, FOCUS, EDGE);
+        float alpha = MAX_ALPHA * gaze * gaze * distance * presence;
+        if (alpha < 0.02f) return;
+        float size = Mth.lerp(gaze, MIN_SIZE, MAX_SIZE);
+        float itemSize = size * ITEM_SCALE;
+        if (item != null && WaypointIcons.draw(g, item, screenX, screenY, itemSize, colour, alpha)) size = itemSize;
+        else {
+            g.setColor((colour >> 16 & 255) / 255f, (colour >> 8 & 255) / 255f, (colour & 255) / 255f, alpha);
+            g.pose().pushPose();
+            g.pose().translate(screenX, screenY, 0);
+            g.pose().scale(size / ART, size / ART, 1);
+            g.blit(icon, -ART / 2, -ART / 2, ART, ART, 0, 0, ART, ART, ART, ART);
+            g.pose().popPose();
+        }
+        if (fromCrosshair < NAME_GONE && fromCrosshair < nearestDistance && !name.isEmpty()) {
+            nearestDistance = fromCrosshair;
+            nearestName = name;
+            nearestX = screenX;
+            nearestY = screenY + size / 2 + 2;
+        }
+    }
+
+    private static void name(GuiGraphics g, Minecraft mc) {
+        if (nearestName == null) return;
+        float fade = (1 - smooth(nearestDistance, NAME_FULL, NAME_GONE)) * presence;
+        int alpha = Math.round(fade * 255);
+        if (alpha < MIN_TEXT_ALPHA) return;
+        g.pose().pushPose();
+        g.pose().translate(nearestX, nearestY, 0);
+        g.drawString(mc.font, nearestName, -mc.font.width(nearestName) / 2, 0, alpha << 24 | 0xF0E6D0, true);
+        g.pose().popPose();
+    }
+
+    private static boolean project(double x, double y, double z, float width, float height) {
+        POINT.set((float) x, (float) y, (float) z, 1);
+        VIEW.transform(POINT);
+        PROJECTION.transform(POINT);
+        if (POINT.w <= 0) return false;
+        float ndcX = POINT.x / POINT.w, ndcY = POINT.y / POINT.w;
+        if (ndcX < -1 || ndcX > 1 || ndcY < -1 || ndcY > 1) return false;
+        screenX = (ndcX + 1) / 2 * width;
+        screenY = (1 - ndcY) / 2 * height;
+        float offX = screenX - width / 2, offY = screenY - height / 2;
+        fromCrosshair = Mth.sqrt(offX * offX + offY * offY) / (height / 2);
+        return true;
+    }
+
+    private static float smooth(float value, float from, float to) {
+        float t = Mth.clamp((value - from) / (to - from), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+}

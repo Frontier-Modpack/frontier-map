@@ -1,0 +1,5 @@
+Frontier Map is released under the MIT License.
+
+It contains no code copied from other mods. When Create is installed it calls Create's public train map classes
+(com.simibubi.create.compat.trainmap, MIT License, Copyright (c) simibubi); none of Create's code or assets are bundled.
+If code from an MIT-licensed project is added here, its notice goes in this file.
