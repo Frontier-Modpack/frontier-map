@@ -33,13 +33,15 @@ world, at the coordinates you write: this is meant for packs with a world of the
    {
      "kind": "place",
      "name": "Old Mill",
-     "at": [120, -340],
+     "at": [-882, 2021],
      "radius": 32
    }
    ```
 
 4. Turn the resource pack on, or press F3+T if it is already on. Walk to the place: the name appears on the full-screen map
    once you are within the radius. If you don't see it, zoom in: small places only show from close up.
+
+   ![The name Old Mill written on the map by a river](images/first-location.png)
 
 The file name is the id: this one is `mypack:old_mill`. Use lowercase letters, numbers and `_`.
 
@@ -59,9 +61,6 @@ A name is hidden until the player walks there, then it stays.
 | `radius` | How close the player must get, in blocks. Each kind has its own default |
 | `width` | Only with `path`: how wide the river or road is, in blocks. Default 4 |
 | `min_zoom`, `max_zoom` | Show the name at other zoom levels, in screen pixels per block |
-| `requires` | One flag or a list of flags: the name doesn't exist until they are all set. Needs code, see below |
-| `reveal` | `"walk"` (default), or `"api"` to reveal it only from code |
-| `learn` | `"sight"` (default), or `"source"`: walking there shows a `?` until code teaches the name |
 | `enabled` | `false` switches the file off |
 
 One of `name`, `translate` or `biome` and one of `at`, `area` or `path` are needed.
@@ -86,8 +85,8 @@ A river:
 {
   "kind": "water",
   "name": "Willow River",
-  "path": [[-200, 40], [-120, 65], [-30, 60], [80, 110]],
-  "width": 12
+  "path": [[-767, 1798], [-860, 1837], [-862, 1950], [-858, 2020], [-868, 2070], [-930, 2135]],
+  "width": 30
 }
 ```
 
@@ -97,9 +96,13 @@ A forest:
 {
   "kind": "region",
   "name": "Whispering Woods",
-  "area": [-600, -900, -100, -400]
+  "area": [-880, 2100, -600, 2300]
 }
 ```
+
+The three examples on the map:
+
+![Old Mill, Willow River and Whispering Woods on the full-screen map](images/place-names.png)
 
 ## Building icons (`buildings/`)
 
@@ -111,9 +114,13 @@ A small icon on the map and the minimap, with the name when you hover over it on
 {
   "icon": "anvil",
   "name": "Blacksmith",
-  "at": [130, -352]
+  "at": [-936, 2010]
 }
 ```
+
+The blacksmith is the anvil, next to four other buildings made the same way:
+
+![Five building icons on a village: bell, wheat, anvil, bed and crate](images/buildings.png)
 
 | Key | What it does |
 |---|---|
@@ -122,7 +129,6 @@ A small icon on the map and the minimap, with the name when you hover over it on
 | `at` | Required. `[x, z]`, the middle of the building |
 | `found_with` | The id of a place name: the icon stays hidden until the player has found that place |
 | `order` | Which icon wins when two would overlap, the higher one. Default 50 |
-| `requires` | As for place names |
 | `enabled` | `false` switches the file off |
 
 Without `found_with` the icon is there from the start.
@@ -140,15 +146,19 @@ giving away the exact spot.
 
 ```json
 {
-  "center": [640, 210],
-  "radius": 80
+  "center": [-760, 2190],
+  "radius": 60
 }
 ```
 
 Instead of `center` you can use `path` (a line, widened by the radius) or `area` (a rectangle). The default radius is 48.
 
 `/frontier_map_zone mypack:lost_camp medium` opens the map on it. The size is `small`, `medium` or `large`: the vaguer the
-hint, the larger the area. It is a client command, so use it in the click event of a chat message or a book:
+hint, the larger the area.
+
+![An orange circle over a forest on the map](images/area.png)
+
+It is a client command, so use it in the click event of a chat message or a book:
 
 ```
 /tellraw @a {"text":"[Show on map]","color":"gold","clickEvent":{"action":"run_command","value":"/frontier_map_zone mypack:lost_camp medium"}}
@@ -164,16 +174,6 @@ with the same path and only this inside:
 ```json
 { "enabled": false }
 ```
-
-## From code
-
-`dev.carb.frontiermap.api.FrontierMapApi` has what the files can't do alone. All of these are client side:
-
-- `setBuiltFlags(flags)` sets the flags used by `requires`. It replaces the previous ones and they are forgotten when the
-  player leaves the world, so send them again at login
-- `revealLabel(id)` finds a place with `"reveal": "api"`
-- `learnLabels(ids)` teaches the names of places with `"learn": "source"`
-- `showZone(id, size)` opens the map on an area
 
 ## It doesn't show up
 
