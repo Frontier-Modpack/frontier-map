@@ -2,7 +2,7 @@
 
 ## 0.1.0
 
-First public beta release.
+First public beta.
 
 - Full-screen map and minimap
 - Waypoints with colors, item icons and sharing in chat
