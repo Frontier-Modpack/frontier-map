@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+/** The session's hand-made waypoints and whether the server allows them. Client thread only. */
 public final class MapWaypoints {
     static final int[] PALETTE = {0xD9483B, 0xE8A33D, 0xF2E05A, 0x6DB33F, 0x38A89D, 0x4A90D9, 0x8E6BC2, 0xF2EAD6};
 
@@ -31,8 +32,10 @@ public final class MapWaypoints {
         WaypointIcons.clear();
     }
 
+    /** A new connection starts allowed until its server says otherwise. */
     static void forgetServerRule() { allowed = true; }
 
+    /** From the server's packet. Nothing on disk changes: the waypoints return if it allows them again. */
     public static void setAllowed(boolean value) {
         allowed = value;
         Minecraft mc = Minecraft.getInstance();
@@ -43,6 +46,7 @@ public final class MapWaypoints {
 
     static boolean allowed() { return allowed && store != null; }
 
+    /** What the map draws: nothing at all while the server forbids waypoints. */
     static List<Waypoint> shown() {
         if (!allowed()) return List.of();
         if (shownOf != all) {
@@ -54,10 +58,12 @@ public final class MapWaypoints {
 
     private static List<Waypoint> shownOf, shownList = List.of();
 
+    /** The large map's list: the switched-off waypoints too, drawn faded, so they can be found and switched on again. */
     static List<Waypoint> listed() { return allowed() ? all : List.of(); }
 
     static boolean canAdd() { return allowed() && all.size() < WaypointStore.MAX_WAYPOINTS; }
 
+    /** The waypoint already on this exact block, if any. */
     static Waypoint at(int x, int z) {
         for (Waypoint w : listed())
             if (w.x() == x && w.z() == z) return w;
@@ -66,6 +72,7 @@ public final class MapWaypoints {
 
     static String newId() { return UUID.randomUUID().toString(); }
 
+    /** Adds a waypoint, or replaces the one with the same id. */
     static void put(Waypoint waypoint) {
         if (!allowed()) return;
         List<Waypoint> next = new ArrayList<>(all);
@@ -86,8 +93,10 @@ public final class MapWaypoints {
         MapSyncClient.waypointRemoved(id);
     }
 
+    /** Every waypoint, switched off or not, whatever the server allows: what the sync merges. */
     static List<Waypoint> all() { return all; }
 
+    /** The list merged with the server's copy; saved on this computer too, nothing sent back. */
     static void replaceAll(List<Waypoint> merged) {
         if (store == null) return;
         commit(merged.size() > WaypointStore.MAX_WAYPOINTS ? merged.subList(0, WaypointStore.MAX_WAYPOINTS) : merged);

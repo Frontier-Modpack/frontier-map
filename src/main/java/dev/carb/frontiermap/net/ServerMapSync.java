@@ -31,20 +31,32 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Each player's map kept on the server, so a new computer or a new Prism instance finds it again. Optional
+ * on both sides like {@link WaypointRules}: without the mod on the server, or for the owner of a singleplayer world, nothing is
+ * sent and the client keeps its map only on disk as before. At login the server sends the small data and an index of its
+ * tiles; the client asks for the tiles it lacks and uploads, in batches, the chunks the server lacks (the first time, its
+ * whole map). Everything merges as a union: an empty client never erases anything. All disk work runs on one worker thread;
+ * tiles go out a little each tick. No client class is referenced here.
+ */
 public final class ServerMapSync {
     private static final Logger LOGGER = LogUtils.getLogger();
+    /** Bytes of tiles sent to one player in one tick (about 2.5 MB a second). */
     private static final int TILE_BYTES_PER_TICK = 128 * 1024;
+    /** Uploads of chunks accepted from one player in one second; the client sends far fewer. */
     private static final int CHUNK_PACKETS_PER_SECOND = 20;
     private static final int SMALL_SAVE_TICKS = 100;
     private static final long TILE_SAVE_SECONDS = 30;
 
     private static final Map<UUID, PlayerMapData> ONLINE = new HashMap<>();
+    /** Maps still being read; a quick logout and login again must not mix two of them. */
     private static final Map<UUID, PlayerMapData> PENDING = new HashMap<>();
     private static final Map<UUID, Queue<MapSyncPayloads.Tile>> OUTGOING = new HashMap<>();
     private static final Map<UUID, long[]> PACE = new HashMap<>();
     private static ScheduledExecutorService worker;
     private static int ticks;
 
+    /** What the client entry point hands in, so this class never names client code. */
     public interface ClientSink {
         void hello(MapSyncPayloads.Hello hello);
         void index(MapSyncPayloads.Index index);
@@ -67,6 +79,8 @@ public final class ServerMapSync {
         registrar.playToServer(MapSyncPayloads.Labels.TYPE, MapSyncPayloads.Labels.CODEC, ServerMapSync::onLabels);
         registrar.playToServer(MapSyncPayloads.Waypoints.TYPE, MapSyncPayloads.Waypoints.CODEC, ServerMapSync::onWaypoints);
     }
+
+    // ---- lifecycle ----
 
     private static ScheduledExecutorService worker() {
         if (worker == null) {
@@ -91,9 +105,11 @@ public final class ServerMapSync {
                 }
             });
         } catch (RejectedExecutionException ignored) {
+            // The server is stopping.
         }
     }
 
+    /** Worker thread: the tiles of everyone online. The map is copied because players come and go on the server thread. */
     private static final Map<UUID, PlayerMapData> WORKER_VIEW = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static void saveAllTiles() {
@@ -103,6 +119,7 @@ public final class ServerMapSync {
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         MinecraftServer server = player.server;
+        // The owner of a singleplayer world keeps the map on the same computer already; guests on LAN are kept here.
         if (server.isSingleplayerOwner(player.getGameProfile()) || !MapReceivers.has(player, MapSyncPayloads.Hello.TYPE))
             return;
         UUID id = player.getUUID();
@@ -116,9 +133,10 @@ public final class ServerMapSync {
         });
     }
 
+    /** Server thread, once the player's map is read. */
     private static void start(MinecraftServer server, UUID id, PlayerMapData data, List<MapSyncPayloads.TileMask> index) {
         ServerPlayer player = server.getPlayerList().getPlayer(id);
-        if (PENDING.get(id) != data || player == null) {
+        if (PENDING.get(id) != data || player == null) {        // left (and maybe came back) while it was read
             work(() -> WORKER_VIEW.remove(id, data));
             return;
         }
@@ -129,7 +147,7 @@ public final class ServerMapSync {
         PacketDistributor.sendToPlayer(player, new MapSyncPayloads.Hello(first, List.copyOf(data.seen), List.copyOf(data.known),
                 List.copyOf(data.fresh), List.copyOf(data.waypoints.values()), List.copyOf(data.removed), index.size()));
         if (first) {
-            data.migrated = true;
+            data.migrated = true;            // the client merges its ink marks now; later it takes the server's
             data.dirty = true;
         }
         int from = 0;
@@ -155,6 +173,7 @@ public final class ServerMapSync {
         });
     }
 
+    /** Everything saved before the world closes; waits a few seconds at most. */
     public static void onServerStopping(ServerStoppingEvent event) {
         for (PlayerMapData data : ONLINE.values()) {
             String small = data.dirty ? data.snapshot() : null;
@@ -202,6 +221,8 @@ public final class ServerMapSync {
                 }
     }
 
+    // ---- from the client (server thread) ----
+
     private static PlayerMapData dataOf(IPayloadContext context) {
         return context.player() instanceof ServerPlayer player ? ONLINE.get(player.getUUID()) : null;
     }
@@ -233,7 +254,7 @@ public final class ServerMapSync {
         for (long packed : upload.chunks()) {
             ChunkPos pos = new ChunkPos(packed);
             if (overworld.getWorldBorder().isWithinBounds(pos)) chunks.add(packed);
-            else return;
+            else return;                  // a chunk the map can never have: the whole packet is wrong
         }
         byte[] compressed = upload.pixels();
         work(() -> {

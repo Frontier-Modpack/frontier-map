@@ -12,6 +12,11 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 
+/**
+ * Frontier Map: a survey map on paper. The map itself is client side ({@link FrontierMapClient}); on a server the mod
+ * is optional and adds the option that turns player waypoints off, passes map pings between players and tells
+ * everyone where the other players and their animals are, and keeps each player's map ({@link ServerMapSync}).
+ */
 @Mod(FrontierMap.MODID)
 public final class FrontierMap {
     public static final String MODID = "frontier_map";

@@ -20,18 +20,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Pings from any player: three thin rings that widen and fade where someone double clicked the large map, each player in
+ * a colour of their own. A ping out of sight sits, smaller, on the edge of the map towards its spot. They are drawn in
+ * screen pixels, so they keep their size at every zoom, and need no texture. Client thread only.
+ */
 public final class PingRings {
     private static final int MAX = 16;
     private static final long LIFE = 3000;
     private static final long RING_LIFE = 2200;
     private static final long RING_GAP = 400;
     private static final int RINGS = 3;
+    /** Several pings at once ring only once. */
     private static final long SOUND_GAP = 600;
+    /** A little more than the server's pace, so a ping never travels just to be dropped. */
     private static final long SEND_GAP = MapPings.COOLDOWN_MS + 100;
+    /** One colour per player online, readable on the survey paper; the first is the view cone's red. */
     private static final int[] COLOURS = {0xB5301E, 0x2466B8, 0x2E8B3D, 0x7B3FA0, 0xD9791A, 0x14898C, 0xC23B86, 0x5A6B1E};
-    private static final int DARK = 0x2B1A10;
+    private static final int DARK = 0x2B1A10;     // the face's outline
     private static final float THICK = 1.5f, EDGE = 0.75f, DOT = 1.75f;
     private static final float LARGE_RADIUS = 22, MINIMAP_RADIUS = 12, EDGE_RADIUS = 7;
+    /** Space kept between a ring on the map's edge and the frame. */
     private static final float EDGE_INSET = EDGE_RADIUS + 2;
     private static final float HOVER = 8;
     private static final int SEGMENTS = 40;
@@ -52,6 +61,7 @@ public final class PingRings {
 
     private PingRings() {}
 
+    /** From the server: a ping to show. Dropped while the map is off or hidden, or away from the Overworld. */
     public static void receive(MapPings.Shown shown) {
         Minecraft mc = Minecraft.getInstance();
         if (!FrontierMapApi.hudVisible() || mc.level == null || mc.level.dimension() != Level.OVERWORLD) return;
@@ -65,6 +75,10 @@ public final class PingRings {
         }
     }
 
+    /**
+     * The sender's place among the players online, in the same order on every client: different players get different
+     * colours (a hash of the id could give two players the same one), and all see the same colour for each.
+     */
     private static int colourOf(Minecraft mc, UUID from) {
         ClientPacketListener connection = mc.getConnection();
         if (connection == null) return COLOURS[0];
@@ -74,6 +88,10 @@ public final class PingRings {
         return COLOURS[place % COLOURS.length];
     }
 
+    /**
+     * Asks the server to ping this block. Without the mod on the server nothing happens: rings shown only here would
+     * make the player believe the others see them.
+     */
     static void send(int x, int z) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         long now = Util.getMillis();
@@ -90,6 +108,10 @@ public final class PingRings {
         active.removeIf(ping -> now - ping.born() >= LIFE);
     }
 
+    /**
+     * Draws the live pings on a canvas, inside the caller's scissor. On both maps a ping out of sight sits, smaller,
+     * on the inner edge towards its spot. Returns the name of the player whose ping is under the pointer, or null.
+     */
     static Component draw(GuiGraphics g, MapCanvas canvas, double mouseX, double mouseY, boolean minimap) {
         if (active.isEmpty()) return null;
         long now = Util.getMillis();
@@ -119,6 +141,7 @@ public final class PingRings {
         return tip;
     }
 
+    /** Three staggered rings that grow fast, then slow, and fade; a dot marks the spot for the whole ping. */
     private static void rings(VertexConsumer buffer, Matrix4f pose, float x, float y, float radius, int rgb, long age) {
         for (int i = 0; i < RINGS; i++) {
             long t = age - i * RING_GAP;
@@ -135,6 +158,7 @@ public final class PingRings {
         band(buffer, pose, x, y, 0, DOT, rgb, dot);
     }
 
+    /** A flat ring between two radii, as quads wound like {@link GuiGraphics#fill}. */
     private static void band(VertexConsumer buffer, Matrix4f pose, float x, float y, float inner, float outer,
                              int rgb, float alpha) {
         int a = Mth.clamp(Math.round(alpha * 255), 0, 255);

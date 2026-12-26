@@ -7,6 +7,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.MapColor;
 
+/** Reads the surface of a loaded chunk. Runs on the game thread, so it only follows the heightmap down to the first colour. */
 public final class ChunkScanner {
     private static final int MAX_WATER_DEPTH = 32;
 

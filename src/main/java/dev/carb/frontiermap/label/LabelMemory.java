@@ -23,6 +23,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * What one player knows of the places of one world: {@code labels.json} next to the tiles, with the places walked through
+ * ({@code seen}) and the names learned ({@code known}, from a text or a book, or with the place itself when it needs no
+ * source). Read once at login, written off the game threads and only when something is added. Ids of labels that no
+ * longer exist stay in the file. A version 1 file (when seeing a place gave its name) is read with
+ * every seen place also known, so nothing found before is lost. {@code fresh} lists the names that appeared on the map
+ * and are still to be written with the ink animation of the large map.
+ */
 final class LabelMemory implements AutoCloseable {
     private static final int VERSION = 2;
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -30,6 +38,7 @@ final class LabelMemory implements AutoCloseable {
     private final Path file;
     private final Set<ResourceLocation> seen = new HashSet<>();
     private final Set<ResourceLocation> known = new HashSet<>();
+    /** Names that appeared on the map and have not yet been written with the ink animation. */
     private final Set<ResourceLocation> fresh = new HashSet<>();
     private final AtomicReference<Snapshot> pending = new AtomicReference<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -56,6 +65,7 @@ final class LabelMemory implements AutoCloseable {
         return true;
     }
 
+    /** The name learned; false when it was already known. */
     boolean learn(ResourceLocation id) {
         if (!known.add(id)) return false;
         save();
@@ -82,6 +92,7 @@ final class LabelMemory implements AutoCloseable {
 
     Set<ResourceLocation> freshIds() { return Set.copyOf(fresh); }
 
+    /** The server's copy merged in (see {@code MapLabels#replace}); saved once. */
     void replace(Set<ResourceLocation> seen, Set<ResourceLocation> known, Set<ResourceLocation> fresh) {
         this.seen.clear();
         this.seen.addAll(seen);
@@ -109,7 +120,7 @@ final class LabelMemory implements AutoCloseable {
             for (JsonElement e : root.getAsJsonArray("seen")) seen.add(ResourceLocation.parse(e.getAsString()));
             if (root.has("known"))
                 for (JsonElement e : root.getAsJsonArray("known")) known.add(ResourceLocation.parse(e.getAsString()));
-            else known.addAll(seen);
+            else known.addAll(seen);        // version 1: every name found so far was learned with its place
             if (root.has("fresh"))
                 for (JsonElement e : root.getAsJsonArray("fresh")) fresh.add(ResourceLocation.parse(e.getAsString()));
         } catch (IOException | RuntimeException e) {
@@ -117,7 +128,7 @@ final class LabelMemory implements AutoCloseable {
             seen.clear();
             known.clear();
             fresh.clear();
-            try {
+            try {      // keep the unreadable file aside, so the next save never destroys it
                 Files.copy(file, file.resolveSibling("labels.corrupt-" + System.currentTimeMillis() + ".json"));
             } catch (IOException copy) {
                 LOGGER.error("Frontier Map: could not keep a copy of {}", file.getFileName(), copy);

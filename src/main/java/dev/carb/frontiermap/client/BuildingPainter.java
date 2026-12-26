@@ -10,14 +10,27 @@ import net.minecraft.util.Mth;
 
 import java.util.List;
 
+/**
+ * The building icons on both maps, over the terrain and under every other sign: only the buildings that stand
+ * ({@link MapBuildings#shown}), only from a zoom where a building is big enough to carry one, and never over a place
+ * name already written on the large map nor over another icon. The icon is drawn in whole screen pixels, one texel to
+ * one pixel (two from {@link #DOUBLE_AT} on the large map), so it stays sharp and never grows with the zoom. On the
+ * minimap the icon keeps its fraction of a pixel, so it glides with the terrain as the player walks instead of jumping
+ * a pixel at a time.
+ * Nothing is read from the level and nothing is allocated per frame.
+ */
 final class BuildingPainter {
+    /** Real pixels per block from which the icons show: the large map, the minimap. */
     private static final double LARGE_FROM = 1, MINIMAP_FROM = 0.5;
+    /** From this zoom the large map draws them twice as big, and never bigger. */
     private static final double DOUBLE_AT = 4;
+    /** Screens this many GUI steps fine take a larger texel, so the icon keeps its size on the screen. */
     private static final int FINE_SCREEN = 3;
     private static final Boxes DRAWN = new Boxes();
 
     private BuildingPainter() {}
 
+    /** Draws the icons of {@code canvas}; the tooltip of the one under the pointer, or null. */
     static Component draw(GuiGraphics g, MapCanvas canvas, boolean large, int mouseX, int mouseY) {
         List<MapBuilding> all = MapBuildings.all();
         Minecraft mc = Minecraft.getInstance();
@@ -48,7 +61,7 @@ final class BuildingPainter {
             var pose = g.pose();
             pose.pushPose();
             pose.scale(inverse, inverse, 1);
-            if (!large) pose.translate((float) (fx - rx), (float) (fy - ry), 0);
+            if (!large) pose.translate((float) (fx - rx), (float) (fy - ry), 0);   // the minimap slides under the player: glide with it
             g.blit(b.icon(), rx, ry, real, real, 0, 0, MapBuilding.ICON_SIZE, MapBuilding.ICON_SIZE,
                     MapBuilding.ICON_SIZE, MapBuilding.ICON_SIZE);
             pose.popPose();

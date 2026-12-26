@@ -37,24 +37,48 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+/**
+ * Where the other players and their animals are, for everyone's map, at any distance in the Overworld.
+ *
+ * <p>Animals that can have an owner are indexed when they join the Overworld and dropped when they really leave it;
+ * the world is never scanned and no chunk is ever loaded. Once a second, and only if some client has the channel, the
+ * server lists who is shown and sends each player only what changed for him: who appeared, who went, who moved at
+ * least {@link #MOVE} blocks, or turned grey or back. A full list goes at login, at respawn and at every change of
+ * dimension. Everybody receives his own animals too, in a brass ring; nobody receives himself.
+ *
+ * <p>An animal with an owner that goes out of the loaded land stays on the map in grey ({@code stale}) where it was
+ * last seen, also after a restart: {@link LastSeen} remembers it. The memory follows the same rare check and the
+ * moment the animal leaves; it is forgotten when the animal dies, is discarded, changes dimension or loses its owner.
+ * Players who log out are never remembered.
+ *
+ * <p>Optional on both sides, like {@link WaypointRules}; no client class is referenced here.
+ */
 public final class MapPresence {
     private static final int PERIOD = 20;
     private static final int MOVE = 3;
     private static final int MAX_NAME = 64;
+    /** Keeps a full list well under the packet limit; the rest follow in the next checks. */
     private static final int MAX_SPOTS = 4096;
     private static final ResourceLocation PLAYER_TYPE = BuiltInRegistries.ENTITY_TYPE.getKey(EntityType.PLAYER);
 
+    /** Overworld entities that can have an owner, by entity UUID; tamed or not, since taming comes after joining. */
     private static final Map<UUID, Entity> CREATURES = new HashMap<>();
+    /** What each receiving player has been sent, by subject UUID. Missing: he needs a full list first. */
     private static final Map<UUID, Map<UUID, Sent>> SENT = new HashMap<>();
     private static volatile Consumer<Update> clientReceiver = update -> {};
     private static int ticks;
     private static int lastRules = -1;
+    /** The Overworld's memory of animals out of sight, taken once per server run. */
     private static LastSeen memory;
 
     private MapPresence() {}
 
     private record Sent(int x, int z, String name, String ownerName, boolean stale) {}
 
+    /**
+     * One player or animal on the map. For a player {@code owner} is himself and {@code ownerName} is empty.
+     * {@code stale}: an animal out of the loaded land, shown where it was last seen; never a player.
+     */
     public record Spot(UUID id, boolean player, int x, int z, ResourceLocation type, String name,
                        UUID owner, String ownerName, boolean stale) {
         void write(FriendlyByteBuf buf) {
@@ -76,6 +100,10 @@ public final class MapPresence {
         }
     }
 
+    /**
+     * Server to client. The two options travel in every packet, so a client empties what it holds as soon as one is
+     * turned off. With {@code reset} the client forgets everything before taking {@code put}.
+     */
     public record Update(boolean players, boolean creatures, boolean reset, List<Spot> put, List<UUID> gone)
             implements CustomPacketPayload {
         public static final Type<Update> TYPE =
@@ -113,19 +141,30 @@ public final class MapPresence {
         public Type<Update> type() { return TYPE; }
     }
 
+    /** Set by the client entry point, so this class never has to name client code. */
     public static void onClient(Consumer<Update> receiver) { clientReceiver = receiver; }
 
+    /** Version 2: {@link Spot#stale}. Both sides must agree, as with any payload of an optional channel. */
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
         event.registrar("2").optional().playToClient(Update.TYPE, Update.CODEC,
                 (update, context) -> clientReceiver.accept(update));
     }
 
+    // ---- index -----------------------------------------------------------------------------------------------
+
+    /** Registered at the lowest priority without cancelled events, so a join someone else stopped is never indexed. */
     public static void onJoin(EntityJoinLevelEvent event) {
         if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD
                 && CreatureOwners.candidate(event.getEntity()))
             CREATURES.put(event.getEntity().getUUID(), event.getEntity());
     }
 
+    /**
+     * Also fired when a section only stops being tracked, with the entity still in place: then it stays indexed and
+     * the rare check shows its memory while it is out of sight. When a chunk is unloaded its section is hidden first
+     * (this event, no removal reason yet) and the entity is marked {@code UNLOADED_TO_CHUNK} afterwards without a
+     * second event: the rare check finds it removed. Only our own map changes here.
+     */
     public static void onLeave(EntityLeaveLevelEvent event) {
         Entity entity = event.getEntity();
         if (!(event.getLevel() instanceof ServerLevel level) || !CreatureOwners.candidate(entity)) return;
@@ -133,6 +172,7 @@ public final class MapPresence {
         if (entity.isRemoved()) CREATURES.remove(entity.getUUID(), entity);
     }
 
+    /** {@link Entity#setRemoved} sets the reason before the section manager stops tracking and this event is posted. */
     private static void left(MinecraftServer server, ServerLevel overworld, Entity entity, Map<UUID, String> ownerNames) {
         LastSeen memory = memory(server);
         Spot spot = keepsMemory(entity) ? spotOf(server, entity, ownerNames) : null;
@@ -140,9 +180,10 @@ public final class MapPresence {
         else memory.left(spot, overworld.getGameTime());
     }
 
+    /** Unloaded with its chunk or with the player riding it: it is still somewhere out there. */
     private static boolean keepsMemory(Entity entity) {
         Entity.RemovalReason reason = entity.getRemovalReason();
-        if (reason == null) return entity.isAlive();
+        if (reason == null) return entity.isAlive();    // its section only stopped being tracked
         return switch (reason) {
             case UNLOADED_TO_CHUNK, UNLOADED_WITH_PLAYER -> true;
             case KILLED, DISCARDED, CHANGED_DIMENSION -> false;
@@ -154,11 +195,13 @@ public final class MapPresence {
         return memory;
     }
 
+    // ---- sending ---------------------------------------------------------------------------------------------
+
     public static void onTick(ServerTickEvent.Post event) {
         if (++ticks % PERIOD != 0) return;
         MinecraftServer server = event.getServer();
         ServerLevel overworld = server.overworld();
-        List<Spot> animals = look(server, overworld);
+        List<Spot> animals = look(server, overworld);   // every check, so the memories follow even with nobody to tell
         boolean players = WaypointRules.showPlayers(), creatures = WaypointRules.showPlayerCreatures();
         if (!players && !creatures) return;
         List<ServerPlayer> receivers = new ArrayList<>();
@@ -195,6 +238,7 @@ public final class MapPresence {
         ticks = 0;
     }
 
+    /** The config watcher runs on its own thread: the check moves to the server's. */
     public static void onConfigReload(ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() != WaypointRules.SPEC) return;
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
@@ -210,6 +254,7 @@ public final class MapPresence {
         return (WaypointRules.showPlayers() ? 1 : 0) | (WaypointRules.showPlayerCreatures() ? 2 : 0);
     }
 
+    /** A full list for one player, or an empty one that clears his map when he is elsewhere or nothing is shown. */
     private static void snapshot(ServerPlayer player) {
         if (!MapReceivers.has(player, Update.TYPE)) return;
         MinecraftServer server = player.server;
@@ -226,7 +271,7 @@ public final class MapPresence {
         List<Spot> put = new ArrayList<>();
         for (Spot spot : now) {
             if (hiddenFrom(receiver, spot)) continue;
-            if (put.size() >= MAX_SPOTS) break;
+            if (put.size() >= MAX_SPOTS) break;     // the rest are new at the next check
             put.add(spot);
             sent.put(spot.id(), sent(spot));
         }
@@ -244,7 +289,7 @@ public final class MapPresence {
             Sent old = sent.get(spot.id());
             if (old != null && !moved(old, spot) && old.name().equals(spot.name())
                     && old.ownerName().equals(spot.ownerName()) && old.stale() == spot.stale()) continue;
-            if (put.size() >= MAX_SPOTS) continue;
+            if (put.size() >= MAX_SPOTS) continue;  // kept as it was: sent at the next check
             put.add(spot);
             sent.put(spot.id(), sent(spot));
         }
@@ -252,7 +297,7 @@ public final class MapPresence {
         for (Iterator<UUID> it = sent.keySet().iterator(); it.hasNext(); ) {
             UUID id = it.next();
             if (seen.contains(id)) continue;
-            if (gone.size() >= MAX_SPOTS) break;
+            if (gone.size() >= MAX_SPOTS) break;    // still on his map until the next check
             gone.add(id);
             it.remove();
         }
@@ -261,7 +306,7 @@ public final class MapPresence {
     }
 
     private static boolean hiddenFrom(ServerPlayer receiver, Spot spot) {
-        return spot.id().equals(receiver.getUUID());
+        return spot.id().equals(receiver.getUUID());     // the own animals are sent too: they get their own ring
     }
 
     private static boolean moved(Sent old, Spot spot) {
@@ -273,6 +318,7 @@ public final class MapPresence {
         return new Sent(spot.x(), spot.z(), spot.name(), spot.ownerName(), spot.stale());
     }
 
+    /** Everyone shown right now, the same list for all receivers: players, then the animals of {@link #look}. */
     private static List<Spot> gather(ServerLevel overworld, boolean players, List<Spot> animals) {
         List<Spot> out = new ArrayList<>();
         if (players)
@@ -285,6 +331,10 @@ public final class MapPresence {
         return out;
     }
 
+    /**
+     * The animals with an owner: those in sight where they are, then the remembered ones in grey. Keeps the
+     * memories up to date on the way; reads only the index and the memory, never the world.
+     */
     private static List<Spot> look(MinecraftServer server, ServerLevel overworld) {
         LastSeen memory = memory(server);
         long time = overworld.getGameTime();
@@ -293,14 +343,15 @@ public final class MapPresence {
         List<Spot> out = new ArrayList<>();
         for (Iterator<Entity> it = CREATURES.values().iterator(); it.hasNext(); ) {
             Entity entity = it.next();
-            if (entity.isRemoved()) {
+            if (entity.isRemoved()) {   // unloaded with its chunk, or dead before its section stopped being tracked
                 it.remove();
                 left(server, overworld, entity, ownerNames);
                 continue;
             }
+            // Indexed but in a section that is not tracked now: its memory shows until it comes back.
             if (overworld.getEntity(entity.getUUID()) != entity) continue;
             Spot spot = entity.isAlive() ? spotOf(server, entity, ownerNames) : null;
-            if (spot == null) {
+            if (spot == null) {         // dying, or without an owner (never tamed, or set free)
                 memory.forget(entity.getUUID());
                 continue;
             }
@@ -313,6 +364,7 @@ public final class MapPresence {
         return out;
     }
 
+    /** The animal as it is now, or null when nobody owns it. */
     private static Spot spotOf(MinecraftServer server, Entity entity, Map<UUID, String> ownerNames) {
         UUID owner = CreatureOwners.ownerOf(entity);
         if (owner == null) return null;
@@ -322,6 +374,7 @@ public final class MapPresence {
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()), name, owner, ownerName, false);
     }
 
+    /** From the players online, else the server's name cache (memory only); empty if neither knows him. */
     private static String ownerName(MinecraftServer server, UUID id) {
         ServerPlayer online = server.getPlayerList().getPlayer(id);
         if (online != null) return trim(online.getGameProfile().getName());

@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+/** {@code waypoints.json} of one player and world. Reads once at login; writes off the game threads, only on a change. */
 public final class WaypointStore implements AutoCloseable {
     public static final int MAX_WAYPOINTS = 256;
     private static final int VERSION = 1;
@@ -28,6 +29,7 @@ public final class WaypointStore implements AutoCloseable {
 
     private final Path file;
     private final AtomicReference<List<Waypoint>> pending = new AtomicReference<>();
+    /** Its thread only starts with the first save. */
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "Frontier Map waypoints");
         thread.setDaemon(true);
@@ -39,6 +41,7 @@ public final class WaypointStore implements AutoCloseable {
         this.file = folder.resolve("waypoints.json");
     }
 
+    /** A file that cannot be read is kept aside, so the next save never destroys it. */
     public List<Waypoint> load() {
         if (!Files.isRegularFile(file)) return List.of();
         try {
@@ -50,6 +53,7 @@ public final class WaypointStore implements AutoCloseable {
         }
     }
 
+    /** The {@code waypoints} array of the file (also used by the server's copy of a player's map). */
     public static List<Waypoint> fromJson(JsonArray entries) {
         List<Waypoint> out = new ArrayList<>(Math.min(entries.size(), MAX_WAYPOINTS));
         for (JsonElement entry : entries) {
@@ -62,6 +66,7 @@ public final class WaypointStore implements AutoCloseable {
         return List.copyOf(out);
     }
 
+    /** Optional: files from before icons have none, and a wrong value only loses the icon. */
     private static String iconOf(JsonObject o) {
         JsonElement icon = o.get("icon");
         return icon != null && icon.isJsonPrimitive() && icon.getAsJsonPrimitive().isString() ? icon.getAsString() : null;
@@ -76,6 +81,7 @@ public final class WaypointStore implements AutoCloseable {
         }
     }
 
+    /** Takes an immutable list; several changes before the worker runs become one write. */
     public void save(List<Waypoint> waypoints) {
         if (pending.getAndSet(waypoints) == null) worker.execute(this::write);
     }
@@ -116,6 +122,7 @@ public final class WaypointStore implements AutoCloseable {
         return entries;
     }
 
+    /** Finishes the last save; waits a few seconds at most. */
     @Override
     public void close() {
         worker.shutdown();

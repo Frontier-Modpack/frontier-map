@@ -23,17 +23,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * The other players and their animals on both maps. With the mod on the server they come from {@link MapPresence},
+ * at any distance; players the client has loaded are drawn where they really are. Without it, only what the client
+ * already has close by: the players, and the tamed animals whose owner the client can read (a horse's owner is never
+ * sent to clients, so no horses). Animals the server has out of its loaded land come {@code stale}: drawn in grey and
+ * a little faded where they were last seen, under the live ones. Client thread only.
+ */
 public final class MapPeople {
     private static final int LOCAL_SCAN = 20;
     private static final float STALE_ALPHA = 0.8f;
 
+    /** From the server, in arrival order. */
     private static final Map<UUID, MapPresence.Spot> players = new LinkedHashMap<>();
     private static final Map<UUID, MapPresence.Spot> creatures = new LinkedHashMap<>();
     private static boolean showPlayers = true, showCreatures = true;
+    /** Without the mod on the server: what the client has loaded, refreshed once a second while a map is drawn. */
     private static List<Player> nearPlayers = List.of();
     private static List<Entity> nearCreatures = List.of();
     private static int ticks;
 
+    /**
+     * Where each sign is drawn now: it glides toward the last known place instead of jumping at every update. A far jump snaps.
+     */
     private static final Map<UUID, double[]> shown = new java.util.HashMap<>();
     private static long lastFrame;
     private static double ease;
@@ -52,6 +64,7 @@ public final class MapPeople {
         if (!showCreatures) creatures.clear();
     }
 
+    /** Logout, respawn and change of dimension: the server sends a fresh list after each of them. */
     public static void clear() {
         players.clear();
         creatures.clear();
@@ -71,12 +84,13 @@ public final class MapPeople {
         return connection != null && connection.hasChannel(MapPresence.Update.TYPE);
     }
 
+    /** Every client tick in the Overworld. The local lists are kept only while a map is drawn and the server is silent. */
     static void tick(Minecraft mc, boolean drawing) {
         if (!drawing || served(mc) || mc.level == null || mc.player == null) {
             forgetNear();
             return;
         }
-        if (ticks++ % LOCAL_SCAN != 0) return;
+        if (ticks++ % LOCAL_SCAN != 0) return;    // the first tick a map shows, then once a second
         UUID me = mc.player.getUUID();
         List<Player> people = new ArrayList<>();
         for (Player player : mc.level.players())
@@ -93,6 +107,7 @@ public final class MapPeople {
 
     private static boolean shown(Player player) { return !player.isSpectator() && !player.isInvisible() && player.isAlive(); }
 
+    /** Animals first, then faces; the caller draws the own face above. Returns the tooltip under the pointer. */
     static Component draw(GuiGraphics g, MapCanvas canvas, double mouseX, double mouseY) {
         Minecraft mc = Minecraft.getInstance();
         if (!FrontierMapApi.hudVisible() || mc.level == null || mc.player == null
@@ -101,7 +116,7 @@ public final class MapPeople {
         List<Sign> signs = new ArrayList<>();
         long now = net.minecraft.Util.getMillis();
         double dt = lastFrame == 0 ? 1 : Math.min(1, (now - lastFrame) / 1000.0);
-        if (dt > 0.5) shown.clear();
+        if (dt > 0.5) shown.clear();             // map closed for a while: start from the true places
         lastFrame = now;
         ease = 1 - Math.exp(-EASE_PER_SECOND * dt);
         java.util.Set<UUID> seen = new java.util.HashSet<>();
@@ -110,6 +125,7 @@ public final class MapPeople {
         return tip;
     }
 
+    /** The place to draw a sign at this frame, eased from where it was drawn the frame before. */
     private static double[] glide(UUID id, double x, double z, java.util.Set<UUID> seen) {
         seen.add(id);
         double[] at = shown.get(id);
@@ -127,6 +143,7 @@ public final class MapPeople {
                                      double mouseX, double mouseY, java.util.Set<UUID> seen) {
         Component tip = null;
         if (served(mc)) {
+            // Grey first, so the live ones lie on top and win the pointer.
             for (boolean stale : new boolean[] {true, false})
                 for (MapPresence.Spot spot : creatures.values()) {
                     if (spot.stale() != stale) continue;
@@ -163,9 +180,11 @@ public final class MapPeople {
         return tip;
     }
 
+    /** One animal to draw: its sign, whose it is, where, and what its tooltip says. */
     private record Sign(ResourceLocation icon, UUID owner, double x, double z, float alpha,
                         String name, EntityType<?> type, String ownerName, boolean stale) {}
 
+    /** Animals of one kind and one owner whose signs would overlap on screen: drawn once, with their number. */
     private static final class Herd {
         final Sign first;
         double sx, sy, x, z;
@@ -173,6 +192,12 @@ public final class MapPeople {
         Herd(Sign sign, double sx, double sy) { first = sign; this.sx = sx; this.sy = sy; x = sign.x(); z = sign.z(); }
     }
 
+    /**
+     * Herds instead of a heap of signs: signs of the same picture and owner closer on screen than
+     * {@link #HERD_GAP} of a sign are drawn as one, at their middle, with how many they are. Done on screen distance,
+     * so zooming in splits a herd into its animals again; nothing is hidden and the server sends each animal as before.
+     * Greedy, one pass, a few dozen herds at most: cheap enough for every frame.
+     */
     private static Component drawSigns(GuiGraphics g, MapCanvas canvas, List<Sign> signs, double mouseX, double mouseY) {
         if (signs.isEmpty()) return null;
         double gap = HERD_GAP * MapCanvas.CREATURE * canvas.peopleScale;
@@ -184,7 +209,7 @@ public final class MapPeople {
                 if (herd.first.icon().equals(sign.icon()) && herd.first.owner().equals(sign.owner())
                         && Math.abs(herd.sx - sx) < gap && Math.abs(herd.sy - sy) < gap) { joined = herd; break; }
             if (joined == null) { herds.add(new Herd(sign, sx, sy)); continue; }
-            joined.count++;
+            joined.count++;     // running middle, on screen and in the world
             joined.sx += (sx - joined.sx) / joined.count;
             joined.sy += (sy - joined.sy) / joined.count;
             joined.x += (sign.x() - joined.x) / joined.count;
@@ -200,6 +225,7 @@ public final class MapPeople {
         return tip;
     }
 
+    /** Signs closer than this share of a sign's size join one herd. */
     private static final double HERD_GAP = 0.8;
 
     private static Component herdTip(EntityType<?> type, int count, String owner, boolean stale) {
@@ -207,6 +233,7 @@ public final class MapPeople {
         return creatureTip(count + " \u00d7 " + kind, null, owner, stale);
     }
 
+    /** The signs are pictures with their outline already in them (tools/gen_map_creature_icons.py): brass, silver or grey. */
     private static final Map<String, ResourceLocation> ICONS = new java.util.HashMap<>();
 
     private static ResourceLocation icon(EntityType<?> type, boolean mine, boolean stale) {
@@ -214,6 +241,7 @@ public final class MapPeople {
         return ICONS.computeIfAbsent(name, n -> MapCanvas.art("icon/" + n + "_o"));
     }
 
+    /** The picture for a kind of animal, by its id's path so a mod's dog is a dog; anything else gets a paw. */
     static String kind(EntityType<?> type) {
         if (type == null) return "animal";
         return switch (BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath()) {
@@ -232,6 +260,7 @@ public final class MapPeople {
         };
     }
 
+    /** True when the server's list already holds this animal, so other layers need not draw it again. */
     public static boolean hasCreature(UUID id) { return creatures.containsKey(id); }
 
     private static boolean mine(MapPresence.Spot spot) {
@@ -239,6 +268,10 @@ public final class MapPeople {
         return mc.player != null && spot.owner().equals(mc.player.getUUID());
     }
 
+    /**
+     * Its name, or the kind of animal in Minecraft's language, then the owner, then for a grey one that it was last
+     * seen here. Never where it is, nor when.
+     */
     private static Component creatureTip(String name, EntityType<?> type, String owner, boolean stale) {
         List<String> lines = new ArrayList<>(3);
         String title = !name.isEmpty() ? name : type != null ? type.getDescription().getString() : "";
@@ -249,6 +282,7 @@ public final class MapPeople {
         return lines.isEmpty() ? null : Component.literal(String.join("\n", lines));
     }
 
+    /** The skin from the player list, which knows players far away too; the default face until it has loaded. */
     private static PlayerSkin skin(Minecraft mc, UUID id) {
         ClientPacketListener connection = mc.getConnection();
         PlayerInfo info = connection != null ? connection.getPlayerInfo(id) : null;

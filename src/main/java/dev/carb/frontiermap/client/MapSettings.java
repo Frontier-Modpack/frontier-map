@@ -3,6 +3,7 @@ package dev.carb.frontiermap.client;
 import net.minecraft.util.Mth;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
+/** Client choices made with the map keys, kept between sessions. Defaults match the pack's minimap. */
 public final class MapSettings {
     private static final int[] MINIMAP_SPANS = {128, 256, 512, 1024};
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
@@ -41,6 +42,7 @@ public final class MapSettings {
 
     static int minimapSpan() { return MINIMAP_SPANS[spanIndex()]; }
 
+    /** A positive step moves closer, so fewer blocks fit. */
     static void zoomMinimap(int step) {
         int next = Mth.clamp(spanIndex() - step, 0, MINIMAP_SPANS.length - 1);
         if (MINIMAP_SPANS[next] == MINIMAP_SPAN.get()) return;
@@ -48,6 +50,7 @@ public final class MapSettings {
         SPEC.save();
     }
 
+    /** The nearest allowed span, so a hand-edited value still works. */
     private static int spanIndex() {
         int span = MINIMAP_SPAN.get();
         for (int i = 0; i < MINIMAP_SPANS.length; i++)

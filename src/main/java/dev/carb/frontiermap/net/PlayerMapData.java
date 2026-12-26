@@ -33,22 +33,31 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * One player's map as the server keeps it, in {@code <world>/frontier_map/<UUID>/}: {@code player.json} for the places,
+ * the ink marks and the waypoints, and the same tile files the client writes. The small data belongs to the server thread;
+ * the tiles and their masks to the map's worker thread ({@link ServerMapSync}), which also does every disk access.
+ */
 final class PlayerMapData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int VERSION = 1;
+    /** Tiles of one player (16 384 blocks square): far more than any map of the pack, a cap against a client gone wrong. */
     static final int MAX_TILES = 1024;
     private static final int TILES_IN_MEMORY = 8;
 
     final Path folder;
 
+    // ---- server thread ----
     boolean migrated;
     final Set<String> seen = new LinkedHashSet<>();
     final Set<String> known = new LinkedHashSet<>();
     final Set<String> fresh = new LinkedHashSet<>();
     final Map<String, Waypoint> waypoints = new LinkedHashMap<>();
+    /** Ids of removed waypoints, so an old copy on some computer cannot bring them back; the oldest go first. */
     final Set<String> removed = new LinkedHashSet<>();
     boolean dirty;
 
+    // ---- worker thread ----
     private final Map<Long, long[]> masks = new HashMap<>();
     private final Map<Long, MapTile> tiles = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -62,6 +71,8 @@ final class PlayerMapData {
     PlayerMapData(Path folder) {
         this.folder = folder;
     }
+
+    // ---- small data (read on the worker before the server thread uses it, written from a snapshot) ----
 
     void loadSmall() {
         Path file = folder.resolve("player.json");
@@ -78,7 +89,7 @@ final class PlayerMapData {
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("Frontier Map: could not read {}: {}", file, e.toString());
             seen.clear(); known.clear(); fresh.clear(); removed.clear(); waypoints.clear();
-            migrated = false;
+            migrated = false;          // the client's copy will be merged again
             try {
                 Files.copy(file, file.resolveSibling("player.corrupt-" + System.currentTimeMillis() + ".json"));
             } catch (IOException copy) {
@@ -92,6 +103,7 @@ final class PlayerMapData {
         for (JsonElement e : root.getAsJsonArray(name)) into.add(e.getAsString());
     }
 
+    /** Server thread: the file to write, built from the current state. */
     String snapshot() {
         JsonObject root = new JsonObject();
         root.addProperty("version", VERSION);
@@ -111,6 +123,7 @@ final class PlayerMapData {
         return out;
     }
 
+    /** Worker thread. */
     void writeSmall(String json) {
         Path file = folder.resolve("player.json");
         Path temp = file.resolveSibling("player.json.tmp");
@@ -127,11 +140,13 @@ final class PlayerMapData {
         }
     }
 
+    /** Server thread: adds within the cap; true if anything changed. */
     static boolean addCapped(Set<String> set, String id, int cap) {
         if (set.size() >= cap && !set.contains(id)) return false;
         return set.add(id);
     }
 
+    /** Server thread: remembers a removed id, letting the oldest go past the cap. */
     void tombstone(String id) {
         removed.remove(id);
         removed.add(id);
@@ -142,6 +157,9 @@ final class PlayerMapData {
         }
     }
 
+    // ---- tiles (worker thread) ----
+
+    /** Reads only the heads of the tile files: the index sent at login. */
     List<MapSyncPayloads.TileMask> loadIndex() {
         masks.clear();
         if (Files.isDirectory(folder)) {
@@ -172,15 +190,17 @@ final class PlayerMapData {
 
     boolean hasTile(long key) { return masks.containsKey(key); }
 
+    /** The tile in its file format, or null if the server has none. */
     byte[] tileBytes(long key) {
         MapTile tile = tile(key, false);
         return tile == null ? null : TileCodec.toBytes(tile);
     }
 
+    /** Writes uploaded chunks (each 256 colours in {@code pixels}, in the order of {@code chunks}). */
     void writeChunks(List<Long> chunks, byte[] pixels) {
         for (int i = 0; i < chunks.size(); i++) {
             long packed = chunks.get(i);
-            int chunkX = (int) packed, chunkZ = (int) (packed >> 32);
+            int chunkX = (int) packed, chunkZ = (int) (packed >> 32);      // ChunkPos#toLong
             long key = TileKey.of(chunkX >> TileKey.CHUNK_SHIFT, chunkZ >> TileKey.CHUNK_SHIFT);
             if (!masks.containsKey(key) && masks.size() >= MAX_TILES) continue;
             MapTile tile = tile(key, true);
@@ -215,6 +235,7 @@ final class PlayerMapData {
         tiles.forEach(this::saveTile);
     }
 
+    /** Saves and lets go of the tiles in memory (the player left). */
     void closeTiles() {
         saveTiles();
         tiles.clear();

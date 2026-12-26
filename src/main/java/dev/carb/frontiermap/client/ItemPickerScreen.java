@@ -18,6 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Picks the item a waypoint shows. The list and its lower-case search text are prepared once per language; a key press
+ * only walks those strings, and only the visible rows are drawn.
+ */
 final class ItemPickerScreen extends Screen {
     private static final int COLUMNS = 9, CELL = 18, BORDER = 8, MARGIN = 12, BAR = 6, BAR_GAP = 2, PAPER = 128;
     private static final int GRID_TOP = 46, MIN_ROWS = 3, MAX_ROWS = 7, CHROME = 80, BUTTON_HEIGHT = 18;
@@ -49,6 +53,7 @@ final class ItemPickerScreen extends Screen {
 
     boolean overMap() { return form.overMap(); }
 
+    /** The server has just forbidden waypoints: out of the form as well. */
     void leaveForm() { form.leave(); }
 
     private static void prepare(Minecraft mc) {
@@ -62,7 +67,7 @@ final class ItemPickerScreen extends Screen {
             String name;
             try {
                 name = stack.getHoverName().getString();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException e) {     // a mod's broken name must not lose the whole list
                 name = "";
             }
             out.add(new Entry(item, stack, id, (name + " " + id).toLowerCase(Locale.ROOT)));

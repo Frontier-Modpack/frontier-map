@@ -31,10 +31,17 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Waypoints passed around as an ordinary chat line, so the server needs nothing. The line reads
+ * {@code [Waypoint: name fm1:data]}: the name stays legible for players without the mod, and the data (position, colour
+ * index, optional item id) is Base64 so no coordinates show. Clients with the mod swap it for a clickable name at display
+ * time only: the signed message is untouched. Everything read from a line is another player's text and is checked here.
+ */
 public final class WaypointShare {
     private static final String COMMAND = "frontier_map_waypoint";
     private static final String MARK = " fm1:";
     private static final int FIXED_BYTES = 9, MAX_ICON_BYTES = 128, MAX_DEPTH = 16, WORLD_LIMIT = 30_000_000;
+    /** At most 232 characters with the longest name and icon, under the chat's 256. */
     private static final Pattern TOKEN = Pattern.compile(
             "\\[Waypoint: ([^\\[\\]]{1," + Waypoint.MAX_NAME + "}) fm1:([A-Za-z0-9_-]{12,183})]");
 
@@ -50,6 +57,7 @@ public final class WaypointShare {
         if (canSend(mc)) mc.player.connection.sendChat(token(name, x, z, colour, icon));
     }
 
+    /** Chat rules applied first: a character the server refuses would cost the player the connection. */
     static String token(String name, int x, int z, int colour, String icon) {
         String clean = StringUtils.normalizeSpace(StringUtil.filterText(name)).replace('[', '(').replace(']', ')');
         if (clean.length() > Waypoint.MAX_NAME) clean = clean.substring(0, Waypoint.MAX_NAME).strip();
@@ -62,7 +70,7 @@ public final class WaypointShare {
     }
 
     private static int paletteIndex(int colour) {
-        int best = 0, bestDistance = Integer.MAX_VALUE;
+        int best = 0, bestDistance = Integer.MAX_VALUE;       // a colour outside the palette goes as the nearest one
         for (int i = 0; i < MapWaypoints.PALETTE.length; i++) {
             int c = MapWaypoints.PALETTE[i];
             int dr = (c >> 16 & 255) - (colour >> 16 & 255), dg = (c >> 8 & 255) - (colour >> 8 & 255), db = (c & 255) - (colour & 255);
@@ -72,6 +80,7 @@ public final class WaypointShare {
         return best;
     }
 
+    /** Null unless every field is valid. A wrong or unknown icon only loses the icon. */
     static Shared parse(String name, String encoded) {
         String clean = name.strip();
         if (clean.isEmpty() || clean.length() > Waypoint.MAX_NAME) return null;
@@ -106,6 +115,7 @@ public final class WaypointShare {
         if (shown != message) event.setMessage(shown);
     }
 
+    /** The same component when it holds no valid token, so ordinary lines are never rebuilt. */
     private static Component rewrite(Component node, int depth) {
         if (depth > MAX_DEPTH) return node;
         ComponentContents contents = node.getContents();
@@ -144,6 +154,7 @@ public final class WaypointShare {
         return changed ? new TranslatableContents(translated.getKey(), translated.getFallback(), args) : translated;
     }
 
+    /** Null when the text has no valid token; a malformed one stays as plain text. */
     private static MutableComponent replaceTokens(String text) {
         Matcher matcher = TOKEN.matcher(text);
         MutableComponent out = null;
@@ -160,6 +171,7 @@ public final class WaypointShare {
         return out;
     }
 
+    /** With waypoints forbidden the name still reads clean, but does nothing. */
     private static Component chip(Shared place, String token) {
         boolean live = MapWaypoints.allowed();
         return Component.literal("[" + place.name() + "]").withStyle(style -> {
@@ -171,6 +183,7 @@ public final class WaypointShare {
         });
     }
 
+    /** Client-side only: NeoForge runs it from the chat click and nothing reaches the server. */
     public static void registerCommand(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal(COMMAND)
                 .then(Commands.argument("token", StringArgumentType.greedyString()).executes(context -> {
@@ -179,13 +192,14 @@ public final class WaypointShare {
                 })));
     }
 
+    /** The command can be typed by hand, so the token is checked again. */
     private static void open(String token) {
         Matcher matcher = TOKEN.matcher(token);
         if (!matcher.matches() || !MapWaypoints.allowed()) return;
         Shared place = parse(matcher.group(1), matcher.group(2));
         if (place == null) return;
         Minecraft mc = Minecraft.getInstance();
-        mc.tell(() -> {
+        mc.tell(() -> {             // after the chat screen has finished handling the click
             if (!MapWaypoints.allowed()) return;
             Waypoint existing = MapWaypoints.at(place.x(), place.z());
             if (existing != null) mc.setScreen(WaypointScreen.edit(null, existing));

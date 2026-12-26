@@ -33,9 +33,15 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * The items chosen as waypoint icons. Item models cannot fade (cut-out blocks draw without blending), so each one is drawn
+ * once into a cell of a small transparent sheet, before the frame starts, and from then on is a single textured quad that
+ * takes any alpha. The sheet holds premultiplied colour, which keeps its edges clean when it is scaled down.
+ */
 public final class WaypointIcons implements ResourceManagerReloadListener {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int CELL = 32, GRID = 16, SHEET = CELL * GRID, BAKED_PER_FRAME = 6, UNDRAWABLE = -1;
+    /** The icon's dark outline and the colour pip, as shares of the icon's size. */
     private static final float OUTLINE = 0.09f, PIP = 0.42f, PIP_EDGE = 0.1f;
 
     private static final Map<String, ItemStack> stacks = new HashMap<>();
@@ -44,6 +50,7 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
     private static TextureTarget sheet;
     private static int nextCell;
 
+    /** The item of a saved id, or empty when the id is unset, malformed or no longer in the game. */
     static ItemStack stack(String id) {
         if (id == null) return ItemStack.EMPTY;
         return stacks.computeIfAbsent(id, WaypointIcons::resolve);
@@ -58,6 +65,10 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
 
     static boolean has(String id) { return !stack(id).isEmpty(); }
 
+    /**
+     * Draws the icon centred on the point, with a dark outline and a pip of the waypoint's colour. False while it is not
+     * ready or cannot be drawn: the caller then draws the coloured sign.
+     */
     static boolean draw(GuiGraphics g, String id, float centerX, float centerY, float size, int colour, float alpha) {
         if (!has(id)) return false;
         Integer cell = cells.get(id);
@@ -74,7 +85,7 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
         Matrix4f pose = g.pose().last().pose();
         float half = size / 2, edge = Math.max(0.5f, size * OUTLINE);
         float u0 = (cell % GRID) / (float) GRID, u1 = u0 + 1f / GRID;
-        float vBottom = (cell / GRID) / (float) GRID, vTop = vBottom + 1f / GRID;
+        float vBottom = (cell / GRID) / (float) GRID, vTop = vBottom + 1f / GRID;     // a framebuffer is stored bottom-up
 
         RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
         RenderSystem.setShaderTexture(0, sheet.getColorTextureId());
@@ -113,6 +124,7 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
         out.addVertex(pose, x0, y0, 0).setColor(r, g, b, a);
     }
 
+    /** Before the frame, with nothing else drawing: the few icons asked for since the last one. */
     public static void onFrame(RenderFrameEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         if (waiting.isEmpty() || mc.getOverlay() != null) return;
@@ -150,7 +162,7 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
     }
 
     private static void bake(GuiGraphics g, String id) {
-        if (nextCell == GRID * GRID) {
+        if (nextCell == GRID * GRID) {     // only old, replaced icons can fill it: start again, the ones in use come back
             sheet.clear(Minecraft.ON_OSX);
             sheet.bindWrite(false);
             cells.clear();
@@ -163,12 +175,13 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
             g.flush();
             cells.put(id, cell);
             nextCell++;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException e) {     // a broken item model loses its icon, never the game
             LOGGER.warn("Frontier Map: could not draw the icon {}", id, e);
             cells.put(id, UNDRAWABLE);
         }
     }
 
+    /** Leaving the world: the sheet is rebuilt on demand. */
     static void clear() {
         stacks.clear();
         cells.clear();
@@ -178,6 +191,7 @@ public final class WaypointIcons implements ResourceManagerReloadListener {
         sheet = null;
     }
 
+    /** New resource packs can change every model. */
     @Override
     public void onResourceManagerReload(ResourceManager manager) { clear(); }
 }

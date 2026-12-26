@@ -16,7 +16,12 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.HashSet;
 import java.util.Set;
 
+/**
+ * The textures of the open map, on the render thread only. Each tile has a full texture when close and a quarter-size one
+ * when far. They are created when first seen and all freed when the map closes, so a closed map holds no video memory.
+ */
 final class TileTextures implements AutoCloseable {
+    /** Full textures alive at once (1 MB each); further out the map uses overviews. */
     static final int MAX_DETAIL = 40;
     private static final int EVENTS_PER_FRAME = 64;
 
@@ -39,6 +44,7 @@ final class TileTextures implements AutoCloseable {
         this.store = store;
     }
 
+    /** Applies what the map's thread has finished, within a fixed amount of work per frame. */
     void update() {
         frame++;
         evict(detail, MAX_DETAIL);
@@ -60,6 +66,7 @@ final class TileTextures implements AutoCloseable {
         changed.clear();
     }
 
+    /** The texture for a tile, or null while it is not ready (asking the map's thread for it once). */
     ResourceLocation get(long key, boolean wantDetail) {
         Slot slot = (wantDetail ? detail : overview).computeIfAbsent(key, k -> new Slot());
         slot.lastFrame = frame;

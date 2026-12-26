@@ -2,6 +2,7 @@ package dev.carb.frontiermap.client;
 
 import java.util.Arrays;
 
+/** A reusable list of screen rectangles with an overlap test: what is already drawn on the map this frame. */
 final class Boxes {
     private int[] data = new int[256];
     private int count;

@@ -22,15 +22,23 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+/**
+ * Pings on the map: a player double clicks a spot and everyone in the same dimension sees rings there. The server
+ * checks the spot and the pace, then passes it on. Optional on both sides, like {@link WaypointRules}; no client class
+ * is referenced here.
+ */
 public final class MapPings {
+    /** At most one ping per player in this time. */
     public static final long COOLDOWN_MS = 2000;
     private static final int MAX_NAME = 64;
 
+    /** Last accepted ping per player, server thread only; forgotten at logout. */
     private static final Map<UUID, Long> LAST = new HashMap<>();
     private static volatile Consumer<Shown> clientReceiver = shown -> {};
 
     private MapPings() {}
 
+    /** Client to server: the block the player double clicked. */
     public record Ping(int x, int z) implements CustomPacketPayload {
         public static final Type<Ping> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(FrontierMap.MODID, "ping"));
         static final StreamCodec<ByteBuf, Ping> CODEC = StreamCodec.composite(
@@ -40,6 +48,7 @@ public final class MapPings {
         public Type<Ping> type() { return TYPE; }
     }
 
+    /** Server to client: a ping to show, with who made it. */
     public record Shown(int x, int z, UUID from, String name) implements CustomPacketPayload {
         public static final Type<Shown> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(FrontierMap.MODID, "ping_shown"));
@@ -51,6 +60,7 @@ public final class MapPings {
         public Type<Shown> type() { return TYPE; }
     }
 
+    /** Set by the client entry point, so this class never has to name client code. */
     public static void onClient(Consumer<Shown> receiver) { clientReceiver = receiver; }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
@@ -59,9 +69,11 @@ public final class MapPings {
         registrar.playToClient(Shown.TYPE, Shown.CODEC, (shown, context) -> clientReceiver.accept(shown));
     }
 
+    /** Runs on the server thread. Anything out of place is dropped without a word. */
     private static void onPing(Ping ping, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
+        // The map is drawn only in the Overworld.
         if (level.dimension() != Level.OVERWORLD) return;
         if (!level.getWorldBorder().isWithinBounds(ping.x() + 0.5, ping.z() + 0.5)) return;
         long now = Util.getMillis();

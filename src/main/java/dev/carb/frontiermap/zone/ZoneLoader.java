@@ -17,6 +17,19 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Reads {@code assets/<namespace>/frontier_map/zones/<id>.json} at every client resource reload. The zone's id is
+ * {@code <namespace>:<file name>}. Format, only the shape is required:
+ * <pre>
+ * { "center": [x, z], "radius": 80,          // a point and the blocks around it ("at" is the same as "center")
+ *   "path": [[x, z], ...], "radius": 40,     // or a line widened by the radius
+ *   "area": [minX, minZ, maxX, maxZ],        // or a rectangle, widened by "radius" if given
+ *   "dimension": "minecraft:overworld",
+ *   "enabled": true,
+ *   "note": "for whoever writes the file" }
+ * </pre>
+ * A point or a line without {@code radius} takes {@link #DEFAULT_RADIUS}. A broken file loses only its own zone.
+ */
 public final class ZoneLoader extends SimplePreparableReloadListener<Map<ResourceLocation, MapZone>> {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final FileToIdConverter FILES = FileToIdConverter.json("frontier_map/zones");
@@ -44,6 +57,7 @@ public final class ZoneLoader extends SimplePreparableReloadListener<Map<Resourc
         LOGGER.info("Frontier Map: {} hint zones loaded", zones.size());
     }
 
+    /** Null when switched off; throws on a malformed file. */
     static MapZone parse(ResourceLocation id, JsonObject o) {
         if (o.has("enabled") && !o.get("enabled").getAsBoolean()) return null;
         ResourceLocation dimension = o.has("dimension") ? ResourceLocation.parse(o.get("dimension").getAsString()) : OVERWORLD;

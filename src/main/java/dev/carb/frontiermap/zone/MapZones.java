@@ -7,7 +7,13 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.Map;
 
+/**
+ * The zones hints can point to. An id is looked up first among the zone files ({@code frontier_map/zones/}), then among
+ * the place names ({@code frontier_map/labels/}); without a namespace it is {@code frontier}. Both tables are swapped
+ * whole at a resource reload, so a lookup is safe from any thread (in singleplayer the server thread parses texts too).
+ */
 public final class MapZones {
+    /** The namespace of an id written without one. */
     public static final String DEFAULT_NAMESPACE = "frontier";
 
     private static volatile Map<ResourceLocation, MapZone> zones = Map.of();
@@ -18,6 +24,7 @@ public final class MapZones {
         zones = Map.copyOf(next);
     }
 
+    /** {@code bitter_lake} or {@code frontier:bitter_lake}; null if it is not a valid id. */
     public static ResourceLocation idOf(String id) {
         if (id == null || id.isBlank()) return null;
         String text = id.strip();
@@ -25,6 +32,7 @@ public final class MapZones {
                 : ResourceLocation.tryBuild(DEFAULT_NAMESPACE, text);
     }
 
+    /** The zone at its own radius, or null if neither a zone file nor a place name has this id. */
     public static MapZone find(String id) {
         ResourceLocation key = idOf(id);
         if (key == null) return null;
@@ -38,6 +46,7 @@ public final class MapZones {
         return find(id) != null;
     }
 
+    /** A place name as a zone: its point, rectangle or line, with the reach a player needs to find the name. */
     private static ZoneShape shapeOf(LabelShape shape) {
         return switch (shape) {
             case LabelShape.Spot spot -> ZoneShape.circle(spot.x(), spot.z(), spot.radius());

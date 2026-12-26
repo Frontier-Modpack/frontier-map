@@ -19,6 +19,7 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
+/** The map, its keys and its survey. Never loaded on a dedicated server. */
 @Mod(value = FrontierMap.MODID, dist = Dist.CLIENT)
 public final class FrontierMapClient {
     public FrontierMapClient(IEventBus modBus, ModContainer container) {

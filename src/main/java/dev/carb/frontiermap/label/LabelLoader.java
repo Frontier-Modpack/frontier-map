@@ -17,6 +17,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Reads {@code assets/<namespace>/frontier_map/labels/<id>.json}, one file per name, at every client resource reload.
+ * The label's id is {@code <namespace>:<file name>}; a resource pack can replace a file or switch it off.
+ */
 public final class LabelLoader extends SimplePreparableReloadListener<List<MapLabel>> {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final FileToIdConverter FILES = FileToIdConverter.json("frontier_map/labels");
@@ -29,7 +33,7 @@ public final class LabelLoader extends SimplePreparableReloadListener<List<MapLa
             try (BufferedReader reader = entry.getValue().openAsReader()) {
                 MapLabel label = LabelParser.parse(id, JsonParser.parseReader(reader).getAsJsonObject());
                 if (label != null) labels.add(label);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException e) {     // one bad file loses its own name, never the others
                 LOGGER.warn("Frontier Map: skipped label {}: {}", id, e.toString());
             }
         }

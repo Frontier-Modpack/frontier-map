@@ -2,6 +2,10 @@ package dev.carb.frontiermap.tile;
 
 import java.util.Arrays;
 
+/**
+ * 512 x 512 blocks of the map, one byte per block: a vanilla packed map colour (colour id x 4 + brightness), with 0 for
+ * blank paper. A byte per pixel keeps a tile at 256 KB in memory and makes it compress very well on disk.
+ */
 public final class MapTile {
     public static final int SIZE = 512;
     public static final int CHUNKS = 32;
@@ -21,6 +25,7 @@ public final class MapTile {
         this.seenChunks = seenChunks;
     }
 
+    /** Writes one chunk (256 packed colours, row by row); true if anything changed. */
     public boolean writeChunk(int chunkX, int chunkZ, byte[] column) {
         boolean changed = markSeen(chunkX, chunkZ);
         int originX = chunkX * 16;
@@ -51,6 +56,7 @@ public final class MapTile {
         return (seenChunks[bit >>> 6] & 1L << bit) != 0;
     }
 
+    /** The 256 colours of one chunk, row by row (the layout {@link #writeChunk} takes). */
     public byte[] readChunk(int chunkX, int chunkZ) {
         byte[] out = new byte[256];
         for (int z = 0; z < 16; z++)
@@ -58,10 +64,15 @@ public final class MapTile {
         return out;
     }
 
+    /** A copy of the chunks seen, a bit each (bit = chunkZ * 32 + chunkX). */
     public long[] seenMask() {
         return seenChunks.clone();
     }
 
+    /**
+     * Takes from another copy of this tile the chunks this one has never seen; those already seen here stay as they are.
+     * True if anything was added.
+     */
     public boolean mergeFrom(MapTile other) {
         boolean changed = false;
         for (int word = 0; word < seenChunks.length; word++) {
@@ -100,6 +111,7 @@ public final class MapTile {
         dirty = false;
     }
 
+    /** The tile at a quarter of the size, for the far zoom levels. */
     public byte[] overview() {
         byte[] out = new byte[OVERVIEW_SIZE * OVERVIEW_SIZE];
         for (int z = 0; z < OVERVIEW_SIZE; z++)
@@ -108,6 +120,10 @@ public final class MapTile {
         return out;
     }
 
+    /**
+     * The commonest colour of a 4 x 4 block square. Averaging would invent colours outside the palette; blank paper only
+     * wins when the whole square is blank, so thin explored edges do not vanish at a distance.
+     */
     public static byte commonest(byte[] source, int stride, int left, int top) {
         byte best = 0;
         int bestCount = 0;

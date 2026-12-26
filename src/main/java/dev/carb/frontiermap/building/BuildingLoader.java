@@ -19,10 +19,29 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Reads {@code assets/<namespace>/frontier_map/buildings/<id>.json} at every client resource reload, one file per
+ * building. The building's id is {@code <namespace>:<file name>}. Format:
+ * <pre>
+ * { "icon": "sheriff",                       // textures/gui/building/sheriff.png of frontier_map, or "ns:name"
+ *   "name": "Saloon",                        // a proper name, never translated
+ *   "translate": "some.lang.key",            // or a language key (the narrative language of the API)
+ *   "at": [x, z],                            // the middle of the building
+ *   "requires": "mypack:site/butcher_shop",  // a flag set by FrontierMapApi#setBuiltFlags, or a list of them (all
+ *                                            // must hold); "always" or nothing: the building always stands
+ *   "found_with": "mypack:old_town",         // optional: only after this place name is found
+ *   "order": 50,                             // optional: higher wins where two icons would touch
+ *   "dimension": "minecraft:overworld",
+ *   "enabled": true,
+ *   "note": "for whoever writes the file" }
+ * </pre>
+ * A broken file loses only its own building and leaves a warning in the log.
+ */
 public final class BuildingLoader extends SimplePreparableReloadListener<List<MapBuilding>> {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final FileToIdConverter FILES = FileToIdConverter.json("frontier_map/buildings");
     private static final ResourceLocation OVERWORLD = ResourceLocation.withDefaultNamespace("overworld");
+    /** The word that means no condition. */
     public static final String ALWAYS = "always";
     static final int DEFAULT_ORDER = 50;
 
@@ -47,6 +66,7 @@ public final class BuildingLoader extends SimplePreparableReloadListener<List<Ma
         LOGGER.info("Frontier Map: {} building icons loaded", buildings.size());
     }
 
+    /** Null when switched off; throws on a malformed file. */
     public static MapBuilding parse(ResourceLocation id, JsonObject o) {
         if (o.has("enabled") && !o.get("enabled").getAsBoolean()) return null;
         String icon = string(o, "icon", "");
@@ -67,6 +87,7 @@ public final class BuildingLoader extends SimplePreparableReloadListener<List<Ma
                 requires(o.get("requires")), found.isEmpty() ? null : ResourceLocation.parse(found), order);
     }
 
+    /** Nothing, {@code "always"}, a flag or a list of flags; "always" in a list counts for nothing. */
     public static List<String> requires(JsonElement e) {
         List<String> out = new ArrayList<>();
         if (e == null || e.isJsonNull()) return out;

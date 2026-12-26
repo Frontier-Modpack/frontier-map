@@ -18,6 +18,10 @@ import net.neoforged.neoforge.event.level.ChunkEvent;
 
 import java.nio.file.Path;
 
+/**
+ * Starts and stops the survey with the session, and feeds it the chunks the client receives. The folder on this computer is
+ * always written; when the server keeps a copy too ({@link MapSyncClient}) it is merged in at login.
+ */
 public final class MapClient {
     private static final CaptureQueue QUEUE = new CaptureQueue();
     private static MapStore store;
@@ -28,6 +32,7 @@ public final class MapClient {
 
     static Component placeLabel() { return placeLabel; }
 
+    /** Release snapshot references before an integration releases its icon textures. Client thread only. */
     public static void invalidateOverlays() {
         MapCanvas.clear();
         placeLabel = Component.empty();
@@ -42,6 +47,7 @@ public final class MapClient {
         return store;
     }
 
+    /** The large map framed on this rectangle of blocks, or null while the map is not running (off, elsewhere, no world). */
     static MapScreen screenFraming(double minX, double minZ, double maxX, double maxZ) {
         if (store == null || textures == null) return null;
         return MapScreen.framing(store, minX, minZ, maxX, maxZ);
@@ -92,6 +98,7 @@ public final class MapClient {
         return server != null ? "server_" + server.ip : "lan";
     }
 
+    /** Respawn and change of dimension: the server's people list starts again. */
     public static void onClone(ClientPlayerNetworkEvent.Clone event) { MapPeople.clear(); }
 
     public static void onChunkLoad(ChunkEvent.Load event) {
@@ -100,6 +107,7 @@ public final class MapClient {
             QUEUE.add(chunk.getPos());
     }
 
+    /** A chunk a scene's camera flies over, far from the player (Frontier Core, {@code FarView}): seen, not surveyed. */
     private static boolean onlyFilmed(ChunkPos pos) {
         Minecraft mc = Minecraft.getInstance();
         return !FrontierMapApi.hudVisible() && mc.player != null
@@ -112,6 +120,7 @@ public final class MapClient {
             return;
         MapSyncClient.tick();
         boolean active = FrontierMapApi.enabled() && mc.level.dimension() == Level.OVERWORLD;
+        // Away from the Overworld, in a scene or with the map off, pings are not kept for later.
         if (!active || !FrontierMapApi.hudVisible()) PingRings.clear();
         if (active) {
             if (textures == null) {
@@ -126,6 +135,7 @@ public final class MapClient {
             MapLabels.tick(mc.player.getX(), mc.player.getZ(), mc.level.dimension().location());
             ZoneHint.tick(mc);
             MapPeople.tick(mc, Minimap.visible() || MapScreen.showing(mc.screen));
+            // Nothing is drawing: keep the queue short and let unused tile textures go.
             if (!Minimap.visible() && !MapScreen.showing(mc.screen)) textures.update();
             if (overlaysInvalidated || (++ticks % 10 == 0 && (Minimap.visible() || MapScreen.showing(mc.screen)))) {
                 overlaysInvalidated = false;

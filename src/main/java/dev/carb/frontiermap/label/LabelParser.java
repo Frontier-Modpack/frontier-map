@@ -6,13 +6,34 @@ import com.google.gson.JsonObject;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
+/**
+ * Reads one label file. Format, all keys but the shape optional:
+ * <pre>
+ * { "kind": "peak",                       // town, region, water, peak, place, mine, deposit, ruin, street
+ *   "name": "Toad Peak",                  // a proper name, never translated
+ *   "translate": "some.lang.key",         // or a language key
+ *   "biome": "mypack:frost_peaks",        // or a biome id: its name follows the game language
+ *   "at": [x, z], "radius": 40,           // a point and its discovery radius
+ *   "area": [minX, minZ, maxX, maxZ],     // or a rectangle (the name sits on "at" when both are given)
+ *   "path": [[x, z], ...],                // or a line, the name runs along it
+ *   "width": 10,                          // blocks across the line (default 4): on it when wide, beside it when narrow
+ *   "dimension": "minecraft:overworld",
+ *   "min_zoom": 0.5, "max_zoom": 8,       // real pixels per block, instead of the kind's range
+ *   "reveal": "walk",                     // "walk" (default): found by passing through; "api": only FrontierMapApi#revealLabel
+ *   "requires": "mypack:site/old_mill", // optional: a flag (or a list, all needed) from FrontierMapApi#setBuiltFlags,
+ *                                         // like a building's; until set the label is not drawn nor found by walking
+ *   "enabled": true }
+ * </pre>
+ */
 final class LabelParser {
     private static final ResourceLocation OVERWORLD = ResourceLocation.withDefaultNamespace("overworld");
 
+    /** Blocks across a line on the ground when its file gives no {@code width}: a creek or a street. */
     private static final double DEFAULT_WIDTH = 4;
 
     private LabelParser() {}
 
+    /** The label, or null when the file is switched off or has no name; throws on a malformed file. */
     static MapLabel parse(ResourceLocation id, JsonObject o) {
         if (o.has("enabled") && !o.get("enabled").getAsBoolean()) return null;
         LabelKind kind = LabelKind.byName(string(o, "kind", ""));

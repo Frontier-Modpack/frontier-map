@@ -8,12 +8,18 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+/**
+ * Chunks waiting to be read. The client has no event for a single block changing, so besides chunks that arrive, the few
+ * around the player are read again every few seconds; the store ignores those that are unchanged. A slice of each tick
+ * at most, whatever the backlog.
+ */
 final class CaptureQueue {
     private static final long BUDGET_NANOS = 1_000_000;
     private static final int REFRESH_TICKS = 100;
     private static final int REFRESH_RADIUS = 2;
 
     private final LongLinkedOpenHashSet pending = new LongLinkedOpenHashSet();
+    /** Chunks shaded without their northern neighbour: read again when it arrives, so their top row is right. */
     private final LongOpenHashSet missingNorth = new LongOpenHashSet();
     private int ticks;
 

@@ -21,16 +21,26 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
+/**
+ * The client half of {@link ServerMapSync}: merges the server's copy of the map into this computer's at login, then tells
+ * the server what changes, in small batches twice a second. Until the server says it keeps a copy (and always on a server
+ * without the mod, or in singleplayer) nothing is sent and the map lives only on disk, as before. Client thread only,
+ * except the queue of wanted tiles, which the map's thread fills.
+ */
 public final class MapSyncClient {
     private static final int FLUSH_TICKS = 10;
     private static final int CHUNK_PACKETS_PER_FLUSH = 4;
+    /** Packets to the server stay well under the 32 KB vanilla limit. */
     private static final int WAYPOINTS_PER_PACKET = 32;
     private static final int LABEL_BYTES_PER_PACKET = 24_000;
 
+    /** The server keeps a copy, and the merge is done. */
     private static boolean active;
+    /** A hello that came before the world's map was open. */
     private static MapSyncPayloads.Hello waiting;
     private static final Map<Long, long[]> index = new HashMap<>();
     private static boolean indexDone;
+    /** Ink marks changed before the merge: re-applied over the server's. */
     private static final List<Object[]> earlyInk = new ArrayList<>();
     private static final Set<String> earlyRemovals = new LinkedHashSet<>();
     private static final Map<Integer, Set<String>> outLabels = new HashMap<>();
@@ -48,6 +58,7 @@ public final class MapSyncClient {
         MapLabels.onChange(MapSyncClient::labelChanged);
     }
 
+    /** A new connection, or none: everything forgotten (what was not sent is found again at the next login). */
     static void reset() {
         active = false;
         waiting = null;
@@ -59,6 +70,7 @@ public final class MapSyncClient {
         wants.clear();
     }
 
+    /** The world's map is open: a hello that waited is merged now. */
     static void opened() {
         MapSyncPayloads.Hello hello = waiting;
         waiting = null;
@@ -75,7 +87,7 @@ public final class MapSyncClient {
         Set<ResourceLocation> seen = union(local.seen(), serverSeen), known = union(local.known(), serverKnown);
         Set<ResourceLocation> fresh;
         if (hello.firstSync()) fresh = union(local.fresh(), serverFresh);
-        else {
+        else {                       // the server's ink marks, with what changed here before it answered
             fresh = new HashSet<>(serverFresh);
             for (Object[] change : earlyInk)
                 if (change[0] == MapLabels.Change.FRESH) fresh.add((ResourceLocation) change[1]);
@@ -88,6 +100,7 @@ public final class MapSyncClient {
         queueLabels(MapSyncPayloads.FRESH, minus(fresh, serverFresh));
         queueLabels(MapSyncPayloads.SETTLED, minus(serverFresh, fresh));
 
+        // Waypoints: the server's, plus those only here that were never removed anywhere.
         Set<String> removed = new HashSet<>(hello.removed());
         removed.addAll(earlyRemovals);
         Map<String, Waypoint> merged = new LinkedHashMap<>();
@@ -102,6 +115,7 @@ public final class MapSyncClient {
         MapWaypoints.replaceAll(List.copyOf(merged.values()));
         if (!earlyRemovals.isEmpty())
             PacketDistributor.sendToServer(new MapSyncPayloads.Waypoints(List.of(), List.copyOf(earlyRemovals)));
+        // A few at a time: a packet to the server must stay under 32 KB.
         for (int from = 0; from < put.size(); from += WAYPOINTS_PER_PACKET)
             PacketDistributor.sendToServer(new MapSyncPayloads.Waypoints(
                     List.copyOf(put.subList(from, Math.min(put.size(), from + WAYPOINTS_PER_PACKET))), List.of()));
@@ -131,6 +145,7 @@ public final class MapSyncClient {
 
     private static void labelChanged(MapLabels.Change change, ResourceLocation id) {
         if (!active) {
+            // Seen and known are merged as a union anyway; only the ink marks need remembering.
             if ((change == MapLabels.Change.FRESH || change == MapLabels.Change.SETTLED) && earlyInk.size() < MapSyncPayloads.MAX_LABELS)
                 earlyInk.add(new Object[] {change, id});
             return;
@@ -143,6 +158,7 @@ public final class MapSyncClient {
         };
         Set<String> out = outLabels.computeIfAbsent(kind, k -> new LinkedHashSet<>());
         out.add(id.toString());
+        // the other ink kind may not be queued at all: never remove from an immutable empty set
         Set<String> other = kind == MapSyncPayloads.FRESH ? outLabels.get(MapSyncPayloads.SETTLED)
                 : kind == MapSyncPayloads.SETTLED ? outLabels.get(MapSyncPayloads.FRESH) : null;
         if (other != null) other.remove(id.toString());
@@ -157,8 +173,11 @@ public final class MapSyncClient {
         else if (earlyRemovals.size() < 256) earlyRemovals.add(id);
     }
 
+    /** Every client tick while in a world. */
     static void tick() {
         if (!active || ++ticks % FLUSH_TICKS != 0 || Minecraft.getInstance().getConnection() == null) return;
+        // Labels, wanted tiles and chunks in the order they happened: seen before fresh, so the server never
+        // marks a place it does not have.
         for (int kind = MapSyncPayloads.SEEN; kind <= MapSyncPayloads.SETTLED; kind++) {
             Set<String> ids = outLabels.remove(kind);
             if (ids != null && !ids.isEmpty()) sendLabels(kind, new ArrayList<>(ids));

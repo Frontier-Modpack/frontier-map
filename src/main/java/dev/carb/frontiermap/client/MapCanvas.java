@@ -17,15 +17,19 @@ import net.minecraft.util.Mth;
 
 import java.util.*;
 
+/** Cached terrain and overlays shared by both map views. No level queries during drawing. */
 final class MapCanvas {
     private static final int PAPER_SIZE = 128;
     private static final int BADGE = 4;
     private static final int WAYPOINT = 6;
+    /** A waypoint showing an item: the size of a face, like every other sign on the map. */
     private static final int WAYPOINT_ITEM = 6;
     private static final ResourceLocation WAYPOINT_ICON = art("icon/waypoint");
     private static final int FACE = 6;
+    /** An animal's sign: 8 px of picture and its 1 px outline, drawn 1:1 (the textures are made for this size). */
     static final int CREATURE = 10;
     private static final int VIEW_CONE = 24;
+    /** Compass plates: 10 GUI pixels drawn from a 40-pixel texture with linear filtering (see the .png.mcmeta). */
     private static final int COMPASS_PLATE = 10, COMPASS_TEXTURE = 40;
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private static boolean layerFailed;
@@ -57,7 +61,7 @@ final class MapCanvas {
         for (MapLayer<T> layer : layers) {
             try {
                 layer.collect(Minecraft.getInstance(), out);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException e) {     // a broken layer loses its marks, never the game
                 if (!layerFailed) LOGGER.warn("Frontier Map: a layer failed", e);
                 layerFailed = true;
             }
@@ -79,6 +83,7 @@ final class MapCanvas {
 
     void terrain(GuiGraphics g, TileTextures textures, boolean detail) {
         blend();
+        // The sheet moves with the land; the caller's scissor trims it.
         int startX = left - Mth.positiveModulo(Mth.floor((centerX * scale) - width / 2.0), PAPER_SIZE);
         int startY = top - Mth.positiveModulo(Mth.floor((centerZ * scale) - height / 2.0), PAPER_SIZE);
         for (int y = startY; y < top + height; y += PAPER_SIZE)
@@ -103,11 +108,15 @@ final class MapCanvas {
         pose.popPose();
     }
 
+    /** How big townsfolk and players are drawn: the minimap takes them a little smaller. */
     float peopleScale = 1f;
+    /** On the minimap: a player out of the view is drawn on its edge, towards where they are. */
     boolean edgePlayers;
 
+    /** The place names, between the terrain and everything else. Large map only: the minimap carries no writing. */
     void labels(GuiGraphics g) { LabelPainter.draw(g, this); }
 
+    /** Adds the screen rectangles of the marks and waypoints, so a name never covers them. */
     void occupy(Boxes boxes) {
         for (MapMark m : marks) {
             MapIcon icon = m.icon();
@@ -118,6 +127,7 @@ final class MapCanvas {
             int size = waypointSize(w), x = x(w.x() + 0.5) - size / 2, y = y(w.z() + 0.5) - size / 2;
             boxes.add(x, y, x + size, y + size);
         }
+        // Lines are obstacles too, so a name does not sit on a railway or a trail.
         for (MapPolyline line : lines) {
             int half = Math.max(1, Mth.ceil(line.width() / 2));
             for (int i = 1; i < line.points().size(); i++) {
@@ -129,9 +139,12 @@ final class MapCanvas {
             occupySegment(boxes, tracks[i], tracks[i + 1], tracks[i + 2], tracks[i + 3], TRACK_HALF);
     }
 
+    /** Create's tracks in block coordinates, four numbers a segment (set by the large map when Create is there). */
     double[] tracks = new double[0];
+    /** Half the thickness kept free around a track, and the longest piece of a line one box stands for, in pixels. */
     private static final int TRACK_HALF = 2, PIECE = 16;
 
+    /** A line segment as a few small boxes along it, only the part in view: a diagonal does not block its whole rectangle. */
     private void occupySegment(Boxes boxes, double ax, double az, double bx, double bz, int half) {
         double sx = x(ax), sy = y(az), ex = x(bx), ey = y(bz);
         if (Math.max(sx, ex) < left || Math.min(sx, ex) > left + width || Math.max(sy, ey) < top || Math.min(sy, ey) > top + height)
@@ -152,6 +165,7 @@ final class MapCanvas {
         RenderSystem.defaultBlendFunc();
     }
 
+    /** One throb a second: from {@link #PULSE_LOW} to full and back, never gone. */
     private static final float PULSE_LOW = 0.35f;
     private static final long PULSE_MS = 1000;
 
@@ -165,6 +179,10 @@ final class MapCanvas {
         return alpha << 24 | (argb & 0xFFFFFF);
     }
 
+    /**
+     * The ellipse inside the screen rectangle, one row of pixels at a time, with a pixel of outline at both ends of
+     * each row and on the top and bottom rows; rows outside the view are skipped. True if the pointer is inside.
+     */
     private boolean ellipse(GuiGraphics g, int x, int y, int r, int b, int fill, int stroke, int mouseX, int mouseY) {
         double cx = (x + r) / 2.0, cy = (y + b) / 2.0, rx = (r - x) / 2.0, ry = (b - y) / 2.0;
         if (rx < 1 || ry < 1) { g.fill(x, y, Math.max(r, x + 1), Math.max(b, y + 1), stroke); return false; }
@@ -176,6 +194,7 @@ final class MapCanvas {
             int from = (int) Math.round(cx) - half, to = (int) Math.round(cx) + half;
             if (to <= from) continue;
             g.fill(from, row, to, row + 1, fill);
+            // the outline: the row's ends, widened where the curve runs flat so it stays closed
             int step = previous < 0 ? 1 : Math.max(1, Math.abs(half - previous));
             if (row == y || row == b - 1) g.fill(from, row, to, row + 1, stroke);
             else {
@@ -223,7 +242,7 @@ final class MapCanvas {
         for (MapMark m : marks) {
             MapIcon icon = m.icon(); int x = x(m.x()+0.5)-icon.anchorX(), y = y(m.z()+0.5)-icon.anchorY();
             if (x+icon.width()<left || y+icon.height()<top || x>left+width || y>top+height) continue;
-            blend();
+            blend();    // text and fills switch it off again
             g.setColor(1,1,1,icon.opacity());
             boolean person = m.person();
             if (person) shrink(g, x + icon.width()/2f, y + icon.height()/2f);
@@ -240,11 +259,13 @@ final class MapCanvas {
         return waypointTip != null ? waypointTip : tip;
     }
 
+    /** The large map keeps the switched-off waypoints on the sheet, faded; the minimap shows only those that are on. */
     boolean showOff;
     private static final float OFF_ALPHA = 0.35f;
 
     private List<Waypoint> waypointList() { return showOff ? MapWaypoints.listed() : MapWaypoints.shown(); }
 
+    /** Hand-made waypoints, above the other marks. The list is empty while the server forbids them. */
     private Component waypoints(GuiGraphics g, int mouseX, int mouseY, boolean labels) {
         Component tip = null;
         for (Waypoint w : waypointList()) {
@@ -258,7 +279,7 @@ final class MapCanvas {
                 g.blit(WAYPOINT_ICON, x+sign, y+sign, WAYPOINT, WAYPOINT, 0, 0, WAYPOINT, WAYPOINT, WAYPOINT, WAYPOINT);
                 g.setColor(1,1,1,1);
             }
-            if (w.name().isEmpty()) continue;
+            if (w.name().isEmpty()) continue;   // icon only
             if (labels && !w.off() && !LabelPainter.drawsName(w.name())) nameBeside(g, Component.literal(w.name()), x+size+5, y, w.colour());
             if (mouseX>=x && mouseX<x+size && mouseY>=y && mouseY<y+size) tip = Component.literal(w.name());
         }
@@ -269,6 +290,11 @@ final class MapCanvas {
         return WaypointIcons.has(w.icon()) ? WAYPOINT_ITEM : WAYPOINT;
     }
 
+    /**
+     * A name beside its mark or waypoint, in the same ink and paper halo as the place names, only where it touches no
+     * other name, mark or line: otherwise the icon stands alone and the name stays in its tooltip.
+     * A waypoint's name is underlined in the colour the player chose ({@code colour} 0 for none).
+     */
     private static void nameBeside(GuiGraphics g, Component name, int x, int y, int colour) {
         var font = Minecraft.getInstance().font;
         int w = font.width(name);
@@ -279,6 +305,7 @@ final class MapCanvas {
         if (colour != 0) g.fill(x, y + font.lineHeight, x + w, y + font.lineHeight + 1, 0xFF000000 | colour);
     }
 
+    /** The waypoint under the pointer, the topmost if they overlap. */
     Waypoint waypointAt(double mouseX, double mouseY) {
         List<Waypoint> shown = waypointList();
         for (int i = shown.size() - 1; i >= 0; i--) {
@@ -299,6 +326,7 @@ final class MapCanvas {
         g.blit(id, right, y, far, 0, border, border, texture, texture);
         g.blit(id, x, bottom, 0, far, border, border, texture, texture);
         g.blit(id, right, bottom, far, far, border, border, texture, texture);
+        // Edges repeat rather than stretch, so the border's grain keeps its size at any window width.
         for (int i = 0; i < innerW; i += inner) {
             int w = Math.min(inner, innerW - i);
             g.blit(id, x + border + i, y, border, 0, w, border, texture, texture);
@@ -311,10 +339,12 @@ final class MapCanvas {
         }
     }
 
+    /** The player's face, always upright, with a view cone turning behind it. */
     void player(GuiGraphics g, AbstractClientPlayer player, double px, double pz, float yaw) {
         player(g, player, px, pz, yaw, VIEW_CONE);
     }
 
+    /** The same, with the view cone this many GUI pixels long and wide (the whole picture, scaled). */
     void player(GuiGraphics g, AbstractClientPlayer player, double px, double pz, float yaw, int cone) {
         int cx = x(px), cy = y(pz);
         var pose = g.pose(); pose.pushPose(); pose.translate(cx, cy, 0);
@@ -324,6 +354,10 @@ final class MapCanvas {
         faceAt(g, player.getSkin(), cx, cy);
     }
 
+    /**
+     * Another player's face, like the own one but without the view cone; skipped when out of the view, so the
+     * minimap leaves out who is out of sight. True when the pointer is on it.
+     */
     boolean face(GuiGraphics g, PlayerSkin skin, double px, double pz, double mouseX, double mouseY) {
         int cx = x(px), cy = y(pz), half = FACE/2 + 1;
         if (cx + half <= left || cy + half <= top || cx - half >= left + width || cy - half >= top + height) {
@@ -334,8 +368,13 @@ final class MapCanvas {
         return mouseX >= cx-half && mouseX < cx+half && mouseY >= cy-half && mouseY < cy+half;
     }
 
+    /**
+     * A face out of the view, held on the edge of the minimap along the line from its middle (the own player) to
+     * where the other one is, a little smaller than the faces inside. Straight arithmetic, no allocation.
+     */
     private void edgeFace(GuiGraphics g, PlayerSkin skin, int cx, int cy) {
         double mx = left + width / 2.0, my = top + height / 2.0, dx = cx - mx, dy = cy - my;
+        // Clear of the minimap's frame, which covers the outer pixels of the view.
         double room = FACE * peopleScale * EDGE_SCALE / 2 + EDGE_INSET;
         double t = Math.min((width / 2.0 - room) / Math.max(Math.abs(dx), 1e-6), (height / 2.0 - room) / Math.max(Math.abs(dy), 1e-6));
         float saved = peopleScale;
@@ -345,8 +384,18 @@ final class MapCanvas {
     }
 
     private static final float EDGE_SCALE = 0.8f;
+    /**
+     * The minimap frame's border reaches 7 px inside the view (border 8, drawn 2 px outside, plus a pixel); the faces sit
+     * 2 px nearer the edge than that.
+     */
     private static final int EDGE_INSET = 5;
 
+    /**
+     * An animal's own picture with a 1 px outline hugging its shape, a little larger than a face so it reads: brass
+     * for the player's own animals, silver for the others', grey for the remembered ones (the outline is in the
+     * texture, {@code tools/gen_map_creature_icons.py}). {@code count} above one: a herd, with its number in the corner.
+     * Skipped when out of the view. True when the pointer is on it.
+     */
     boolean creature(GuiGraphics g, ResourceLocation icon, double px, double pz, float alpha,
                      int count, double mouseX, double mouseY) {
         int cx = x(px), cy = y(pz), half = CREATURE/2;
@@ -361,6 +410,10 @@ final class MapCanvas {
         return mouseX >= cx-half && mouseX < cx+half && mouseY >= cy-half && mouseY < cy+half;
     }
 
+    /**
+     * How many animals a herd sign stands for: small figures at half size in the ink and paper halo of the names, on
+     * the sign's bottom right corner, so the sign itself stays readable.
+     */
     private static void herdCount(GuiGraphics g, int count, int right, int bottom) {
         var font = Minecraft.getInstance().font;
         String text = count > 99 ? "99+" : Integer.toString(count);
@@ -383,6 +436,7 @@ final class MapCanvas {
         g.pose().popPose();
     }
 
+    /** Pushes a pose that draws a person at {@link #peopleScale} around this point; the caller pops it. */
     private void shrink(GuiGraphics g, float cx, float cy) {
         var pose = g.pose();
         pose.pushPose();
@@ -391,6 +445,7 @@ final class MapCanvas {
         pose.translate(-cx, -cy, 0);
     }
 
+    /** Brass letter plates set into the middle of each side of a frame; north stays up on both views. */
     static void compass(GuiGraphics g, int x, int y, int width, int height, int border) {
         int inset = (border - COMPASS_PLATE) / 2;
         int midX = x + (width - COMPASS_PLATE) / 2, midY = y + (height - COMPASS_PLATE) / 2;
@@ -400,6 +455,7 @@ final class MapCanvas {
         plate(g, "east", x + width - COMPASS_PLATE - inset, midY);
     }
 
+    /** The letter comes from the language file, so west is W or O. */
     private static void plate(GuiGraphics g, String side, int x, int y) {
         String letter = FrontierMapApi.text("screen.frontier_map." + side).getString().toLowerCase(Locale.ROOT);
         blend();

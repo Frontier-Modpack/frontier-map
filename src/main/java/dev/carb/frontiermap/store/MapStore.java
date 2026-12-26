@@ -31,11 +31,16 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * The survey of one player in one world. All tile work happens on one background thread: at most {@link #MAX_TILES} tiles
+ * stay in memory (about 4 MB), the others wait on disk; changed tiles are saved every half minute and on leaving.
+ */
 public final class MapStore implements AutoCloseable {
     public static final int MAX_TILES = 16;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final long SAVE_SECONDS = 30;
 
+    /** The tiles surveyed so far, in tile coordinates (inclusive). */
     public record Bounds(int minX, int minZ, int maxX, int maxZ) {
         Bounds with(int x, int z) {
             return new Bounds(Math.min(minX, x), Math.min(minZ, z), Math.max(maxX, x), Math.max(maxZ, z));
@@ -57,11 +62,14 @@ public final class MapStore implements AutoCloseable {
     private volatile Bounds bounds;
     private volatile boolean listening;
 
+    /** A surveyed chunk waiting to go to the server: position as {@code ChunkPos#toLong} and its 256 colours. */
     public record Upload(long chunk, byte[] pixels) {}
 
+    /** Chunks waiting for the server, at most this many (16 MB); the rest is found again at the next login. */
     public static final int MAX_UPLOADS = 65_536;
     private final Queue<Upload> uploads = new ConcurrentLinkedQueue<>();
     private final AtomicInteger uploadCount = new AtomicInteger();
+    /** Map thread only: set once the server keeps a copy of this map. */
     private boolean uploading;
 
     public MapStore(Path folder) {
@@ -84,6 +92,7 @@ public final class MapStore implements AutoCloseable {
         return events;
     }
 
+    /** While the large map is open, changed chunks are reported to the render thread. */
     public void listen(boolean on) {
         listening = on;
         if (!on)
@@ -113,6 +122,7 @@ public final class MapStore implements AutoCloseable {
                 }
             });
         } catch (RejectedExecutionException ignored) {
+            // The player has just left the world.
         }
     }
 
@@ -140,12 +150,17 @@ public final class MapStore implements AutoCloseable {
         uploads.add(new Upload((long) chunkX & 0xFFFFFFFFL | ((long) chunkZ & 0xFFFFFFFFL) << 32, pixels));
     }
 
+    /** The next chunk for the server, or null. Any thread. */
     public Upload pollUpload() {
         Upload next = uploads.poll();
         if (next != null) uploadCount.decrementAndGet();
         return next;
     }
 
+    /**
+     * The server sent the index of its copy: from now on every changed chunk goes to it too; the chunks it lacks are queued
+     * for upload, and {@code wanted} receives (on the map thread) the tiles where it has chunks this computer lacks.
+     */
     public void reconcile(Map<Long, long[]> server, Consumer<List<Long>> wanted) {
         run(() -> {
             uploading = true;
@@ -179,6 +194,7 @@ public final class MapStore implements AutoCloseable {
         });
     }
 
+    /** The chunks seen of every tile on disk or in memory; only the heads of the files are read. */
     private Map<Long, long[]> localMasks() {
         Map<Long, long[]> out = new HashMap<>();
         tiles.forEach((key, tile) -> out.put(key, tile.seenMask()));
@@ -206,6 +222,7 @@ public final class MapStore implements AutoCloseable {
         return out;
     }
 
+    /** A tile from the server: the chunks this computer has never seen are taken from it, the others stay. */
     public void merge(long key, byte[] data) {
         run(() -> {
             MapTile theirs;
@@ -296,6 +313,7 @@ public final class MapStore implements AutoCloseable {
         return folder.resolve(TileKey.fileName(TileKey.x(key), TileKey.z(key)));
     }
 
+    /** Saves everything and stops the thread; waits a few seconds at most. */
     @Override
     public void close() {
         listening = false;

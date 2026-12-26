@@ -24,13 +24,17 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 
+/** The large map: zoom, drag, follow, close, the player's waypoints and pings. Never shows coordinates. */
 public final class MapScreen extends Screen {
+    /** Real screen pixels per block. */
     private static final double[] ZOOMS = {0.25, 0.5, 1, 2, 4, 8};
     private static final int START_ZOOM = 3;
+    /** How much of the sheet a framed zone may take. */
     private static final double FRAMED_SHARE = 0.8;
     private static final int BUTTON = 20;
     private static final int FRAME = 16;
     private static final int PAN_STEP = 32;
+    /** Two presses this close in time and space make a double click, which pings the spot for everyone. */
     private static final long DOUBLE_CLICK_MS = 300;
     private static final double DOUBLE_CLICK_SLOP = 4;
     private final MapStore store;
@@ -40,15 +44,19 @@ public final class MapScreen extends Screen {
     private double centerZ;
     private int zoom = START_ZOOM;
     private boolean follow = true;
+    /** The left press under way on the sheet, and whether it has turned into a drag. */
     private boolean pressing;
     private boolean pressMoved;
     private double pressX, pressY;
     private long pressTime;
+    /** The last left click on the sheet that was not a drag, waiting for a second one. */
     private boolean clickWaiting;
     private double clickX, clickY;
     private long clickTime;
 
+    /** A rectangle of blocks to frame when the screen first opens (a hint's zone), or null to follow the player. */
     private double[] framing;
+    /** The screen a hint's zone was clicked from (a talk window, a letter), put back when the map closes; null for the game. */
     private Screen back;
 
     MapScreen(MapStore store) {
@@ -57,6 +65,7 @@ public final class MapScreen extends Screen {
         this.textures = MapClient.textures();
     }
 
+    /** The map centred on this rectangle, at the closest zoom that shows it whole with some land around it. */
     static MapScreen framing(MapStore store, double minX, double minZ, double maxX, double maxZ) {
         MapScreen screen = new MapScreen(store);
         screen.follow = false;
@@ -66,6 +75,7 @@ public final class MapScreen extends Screen {
         return screen;
     }
 
+    /** Never closer than the opening zoom: a hint needs the land around the area to be read. */
     private void frame() {
         double[] span = framing;
         framing = null;
@@ -80,6 +90,7 @@ public final class MapScreen extends Screen {
     @Override
     protected void init() {
         if (framing != null) frame();
+        // Inside the 16-pixel frame.
         int x = width - BUTTON - FRAME - 4, y = FRAME + 4;
         addRenderableWidget(new MapButton("close", "close", x, y, () -> false, b -> onClose()));
         addRenderableWidget(new MapButton("zoom_in", "zoom_in", x, y + 26, () -> false, b -> zoomBy(1, width / 2.0, height / 2.0)));
@@ -110,8 +121,10 @@ public final class MapScreen extends Screen {
     public void tick() {
         if (trains)
             CreateTrains.tick();
+
     }
 
+    /** GUI pixels per block at this zoom. */
     private double scale() {
         Minecraft mc = Minecraft.getInstance();
         return ZOOMS[zoom] * mc.getWindow().getGuiScaledWidth() / mc.getWindow().getScreenWidth();
@@ -125,6 +138,7 @@ public final class MapScreen extends Screen {
         return centerZ + (guiY - height / 2.0) / scale();
     }
 
+    /** Everything under the buttons is drawn here, in place of the blurred background. */
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
@@ -154,7 +168,7 @@ public final class MapScreen extends Screen {
                 visibleBlocks(scale)) : null;
         pose.popPose();
         Component tip = canvas.overlays(graphics, mouseX, mouseY, true);
-        if (tip == null) tip = buildingTip;
+        if (tip == null) tip = buildingTip;     // the signs over a building win its tooltip
         Component peopleTip = MapPeople.draw(graphics, canvas, mouseX, mouseY);
         if (peopleTip != null) tip = peopleTip;
         canvas.player(graphics, mc.player, player.x, player.z, mc.player.getViewYRot(partialTick));
@@ -162,6 +176,7 @@ public final class MapScreen extends Screen {
         if (pingTip != null) tip = pingTip;
         graphics.flush();
         graphics.disableScissor();
+        // outlined names sit a hair above z 0: without this they would show through the frame and any form over the map
         RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         MapCanvas.frame(graphics, "frame", 0, 0, width, height, 64, FRAME);
         MapCanvas.compass(graphics, 0, 0, width, height, FRAME);
@@ -192,6 +207,7 @@ public final class MapScreen extends Screen {
         }
     }
 
+    /** Keeps the view on the surveyed sheet, with one tile of blank paper around it. */
     private void clampCenter() {
         MapStore.Bounds bounds = store.bounds();
         if (bounds == null)
@@ -200,6 +216,7 @@ public final class MapScreen extends Screen {
         centerZ = Mth.clamp(centerZ, (bounds.minZ() - 1) * (double) MapTile.SIZE, (bounds.maxZ() + 2) * (double) MapTile.SIZE);
     }
 
+    /** Right click on the sheet: edit the waypoint there, or start a new one. A left press may start a double click. */
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && MapWaypoints.allowed() && onSheet(mouseX, mouseY)) {
@@ -220,6 +237,7 @@ public final class MapScreen extends Screen {
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
+    /** A press and release without dragging is a click; the second click close to the first pings the spot. */
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && pressing) {
@@ -250,6 +268,7 @@ public final class MapScreen extends Screen {
         return children().stream().noneMatch(child -> child.isMouseOver(mouseX, mouseY));
     }
 
+    /** The large map, alone or under the waypoint form opened from it. */
     public static boolean showing(Screen screen) {
         return screen instanceof MapScreen || (screen instanceof WaypointScreen form && form.overMap())
                 || (screen instanceof ItemPickerScreen picker && picker.overMap());
@@ -294,6 +313,7 @@ public final class MapScreen extends Screen {
         return true;
     }
 
+    /** One step of the keys, the same distance on screen at every zoom. */
     private void pan(int stepX, int stepZ) {
         follow = false;
         centerX += stepX * PAN_STEP / scale();
@@ -301,6 +321,7 @@ public final class MapScreen extends Screen {
         clampCenter();
     }
 
+    /** Closing the map goes back to where the zone was clicked, or to the game. */
     void returnTo(Screen screen) {
         back = screen;
     }
@@ -319,5 +340,6 @@ public final class MapScreen extends Screen {
     public void removed() {
         if (trains)
             CreateTrains.stop();
+
     }
 }

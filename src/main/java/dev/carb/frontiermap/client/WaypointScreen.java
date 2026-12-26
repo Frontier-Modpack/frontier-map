@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
+/** The small form that names and colours a waypoint, over the large map or, from the key, over the game. */
 final class WaypointScreen extends Screen {
     private static final int PANEL_WIDTH = 176, PANEL_HEIGHT = 112, SHARE_ROW = 22, BORDER = 8, PAPER = 128;
     private static final int SWATCH = 14, SWATCH_GAP = 4, BUTTON_HEIGHT = 18, ICON_BOX = 18, INK = 0xFF4A2C1A;
@@ -49,6 +50,7 @@ final class WaypointScreen extends Screen {
         return new WaypointScreen(parent, waypoint, waypoint.x(), waypoint.z(), waypoint.name(), waypoint.colour(), waypoint.icon());
     }
 
+    /** Filled in from a waypoint another player shared: nothing is saved until the player says so. */
     static WaypointScreen shared(WaypointShare.Shared place) {
         return new WaypointScreen(null, null, place.x(), place.z(), place.name(), place.colour(), place.icon());
     }
@@ -59,12 +61,14 @@ final class WaypointScreen extends Screen {
 
     boolean overMap() { return parent != null; }
 
+    /** From the picker; null goes back to the coloured sign. */
     void setIcon(String id) { icon = id; }
 
+    /** The large map under the picker as well; false when this form stands over the game. */
     boolean drawMapBehind(GuiGraphics g, float partialTick) {
         if (parent == null) return false;
         parent.renderBackground(g, -1, -1, partialTick);
-        g.flush();
+        g.flush();       // the map's batched names go down now, or they would be drawn over this panel
         return true;
     }
 
@@ -96,7 +100,7 @@ final class WaypointScreen extends Screen {
             addRenderableWidget(new PaperButton(innerLeft + ++at * (wide + gap), y, wide, text("delete"), b -> delete()));
         addRenderableWidget(new PaperButton(innerLeft + ++at * (wide + gap), y, wide, text("cancel"), b -> leave()));
         addRenderableWidget(new PaperButton(innerLeft, y + SHARE_ROW, inner, shownText(), b -> {
-            off = !off;
+            off = !off;                                   // switched off: kept, but not shown in the world or on the minimap
             b.setMessage(shownText());
         }));
         if (canShare())
@@ -110,6 +114,7 @@ final class WaypointScreen extends Screen {
 
     private Component shownText() { return text(off ? "shown_off" : "shown_on"); }
 
+    /** Shares what the form shows, then closes everything so the line can be seen in the chat. */
     private void share() {
         String clean = name.strip();
         WaypointShare.send(minecraft, clean.isEmpty() ? text("default").getString() : clean, blockX, blockZ, colour, icon);
@@ -117,7 +122,7 @@ final class WaypointScreen extends Screen {
     }
 
     private void save() {
-        String clean = name.strip();
+        String clean = name.strip();   // may stay empty: a waypoint with its icon only
         String id = editing != null ? editing.id() : MapWaypoints.newId();
         MapWaypoints.put(new Waypoint(id, clean, blockX, blockZ, colour, icon, off));
         leave();
@@ -128,6 +133,7 @@ final class WaypointScreen extends Screen {
         leave();
     }
 
+    /** Back to the map it came from, or to the game. */
     void leave() { minecraft.setScreen(parent); }
 
     @Override
@@ -146,7 +152,7 @@ final class WaypointScreen extends Screen {
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         if (parent != null) {
             parent.renderBackground(g, -1, -1, partialTick);
-            g.flush();
+            g.flush();   // as in drawMapBehind
         }
         else super.renderBackground(g, mouseX, mouseY, partialTick);
         int left = (width - PANEL_WIDTH) / 2, top = (height - panelHeight()) / 2;
@@ -166,12 +172,16 @@ final class WaypointScreen extends Screen {
 
     @Override
     public void tick() {
-        if (parent != null) parent.tick();
+        if (parent != null) parent.tick();     // keeps Create's train data coming under the form
     }
 
     @Override
     public void removed() { releaseMapIfLeft(); }
 
+    /**
+     * The map under the form (and the icon picker over it) is let go only when the whole stack is left: going from form
+     * to picker and back replaces the screen, but the map is still drawn, and Create's train data must keep coming.
+     */
     void releaseMapIfLeft() {
         if (parent == null) return;
         Minecraft mc = Minecraft.getInstance();
@@ -208,6 +218,7 @@ final class WaypointScreen extends Screen {
         }
     }
 
+    /** Shows what the waypoint will look like; a click opens the picker. */
     private final class IconBox extends Button {
         IconBox(int x, int y) {
             super(x, y, ICON_BOX, ICON_BOX, text("icon"), b -> minecraft.setScreen(new ItemPickerScreen(WaypointScreen.this, icon)),
@@ -223,7 +234,7 @@ final class WaypointScreen extends Screen {
             if (!stack.isEmpty()) {
                 g.renderItem(stack, x + 1, y + 1);
                 g.pose().pushPose();
-                g.pose().translate(0, 0, 200);
+                g.pose().translate(0, 0, 200);     // over the item
                 g.fill(r - 6, b - 6, r - 1, b - 1, 0xFF000000 | colour);
                 g.pose().popPose();
                 return;

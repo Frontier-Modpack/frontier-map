@@ -22,39 +22,70 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * The place names on the large map, set like print on a period map: ink of their kind with a paper halo, no plate.
+ * Only names the player has found, only at the zoom levels of their kind, most important first, and
+ * never over a name, a mark, a waypoint or a line already there. A point name sits beside its point (right and up first),
+ * an area name in its area, a river name along the bends of its course: on the water when the river is wide, beside it
+ * when narrow. Two names of the same kind keep a little apart, the more important one wins. Nothing is read from the
+ * level and nothing is allocated per frame beyond the pose stack; the text is prepared once per language and label load.
+ */
 final class LabelPainter {
+    /** Empty pixels kept around a name, and the least a name along a path may bend (chord over arc length). */
     private static final int PADDING = 2;
     private static final double STRAIGHT = 0.92;
+    /** A river name follows the bends, so it accepts a curvier stretch, but not a hairpin. */
     private static final double CURVED = 0.7;
+    /** A repeated river name needs this much room, in widths of the text, and never less than this many pixels. */
     private static final double REPEAT_WIDTHS = 4;
     private static final double REPEAT_MIN_PIXELS = 360;
+    /** How far past the view a name's anchor may sit, in pixels: half the widest name. */
     private static final double ANCHOR_MARGIN = 160;
+    /** Pixels between a point and the name beside it. */
     private static final int BESIDE_GAP = 3;
+    /** An area name may be this much wider than its area on the screen and still sit in it. */
     private static final double AREA_OVERHANG = 1.3;
+    /** Pixels kept free between two names of the same kind. */
     private static final int SAME_KIND_GAP = 10;
+    /** A river name sits on the water when the river is at least this many text heights wide on the screen. */
     private static final double ON_WATER = 1.1;
+    /** The names: ink of their kind with a thin paper halo, no plate behind. Marks and waypoints use INK. */
     static final int INK = 0xFF3A2A1A, HALO = 0xFFEFE2C4;
 
+    /** Town and region names, centred on their spot, move this way when it is taken, in half-widths and heights of the name. */
     private static final double[][] NUDGES = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+    /**
+     * Where a name goes beside its point or small area, in the cartographer's order: right and up, right, left, below,
+     * left and up, above. Each pair says which side of the symbol: -1 before it, 0 centred on it, 1 after it.
+     */
     private static final int[][] BESIDE = {{1, -1}, {1, 0}, {-1, 0}, {0, 1}, {-1, -1}, {0, -1}};
     private static final Boxes BOXES = new Boxes();
+    /** Only the names drawn this frame: the building icons stand aside for them ({@link #coversName}). */
     private static final Boxes NAMES = new Boxes();
+    /** The names drawn this frame by kind, for the gap between two names of the same kind. */
     private static final Boxes[] BY_KIND = new Boxes[LabelKind.values().length];
     static { for (int i = 0; i < BY_KIND.length; i++) BY_KIND[i] = new Boxes(); }
+    /** The names drawn this frame, trimmed and lower case: a waypoint with one of them goes without its name ({@link #drawsName}). */
     private static final java.util.Set<String> DRAWN_NAMES = new java.util.HashSet<>();
     private static final List<MapLabel> CANDIDATES = new ArrayList<>();
     private static final Comparator<MapLabel> BY_ORDER = Comparator.comparingInt(MapLabel::order);
     private static final Map<MapLabel, Prepared> PREPARED = new IdentityHashMap<>();
     private static Language preparedLanguage;
     private static int preparedGeneration = -1;
+    /** Screen polyline of the path being laid out, and the point {@link #at} found last. */
     private static double[] sx = new double[64], sy = new double[64], arc = new double[64];
     private static double atX, atY;
     private static int pathSize;
+    /** Letter by letter layout of a curved name: centre, angle and box of each letter. */
     private static double[] glyphX = new double[32], glyphY = new double[32], glyphAngle = new double[32];
     private static int[] glyphBox = new int[128];
 
     private LabelPainter() {}
 
+    /**
+     * A name ready to draw: one styled sequence for a level name, and the letters one by one for spaced capitals and
+     * for a name that follows the bends of a river.
+     */
     private record Prepared(FormattedCharSequence line, FormattedCharSequence[] glyphs, int[] advances, int tracking, int width) {}
 
     static void draw(GuiGraphics g, MapCanvas canvas) {
@@ -62,13 +93,13 @@ final class LabelPainter {
         DRAWN_NAMES.clear();
         BOXES.clear();
         for (Boxes b : BY_KIND) b.clear();
-        canvas.occupy(BOXES);
+        canvas.occupy(BOXES);           // also when no name is drawn: the names beside the marks claim their room here
         LabelIndex index = MapLabels.index();
         if (!MapSettings.labelsShown() || index.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         refreshCache();
-        double zoom = canvas.scale * mc.getWindow().getGuiScale();
+        double zoom = canvas.scale * mc.getWindow().getGuiScale();     // real pixels per block
         double margin = ANCHOR_MARGIN / canvas.scale;
         CANDIDATES.clear();
         index.collect(canvas.blockX(canvas.left) - margin, canvas.blockZ(canvas.top) - margin,
@@ -79,7 +110,7 @@ final class LabelPainter {
         CANDIDATES.sort(BY_ORDER);
         MapCanvas.blend();
         for (MapLabel label : CANDIDATES) {
-            if (!MapLabels.named(label)) {
+            if (!MapLabels.named(label)) {          // found, name not learned yet: a «?» where it is
                 if (unknown == null) unknown = prepareUnknown(mc.font);
                 unknownAt(g, canvas, label, unknown);
                 continue;
@@ -102,6 +133,7 @@ final class LabelPainter {
         }
     }
 
+    /** The «?» of a place found whose name the player has not learned, in the ink of its kind. */
     private static Prepared unknown;
 
     private static Prepared prepareUnknown(Font font) {
@@ -109,6 +141,10 @@ final class LabelPainter {
         return new Prepared(line, null, null, 0, font.width(line));
     }
 
+    /**
+     * The «?» on the place itself: on its point or in its area, nudged like a name when that is taken; on a line (a
+     * river) at its middle point. It is never counted as a drawn name, so a waypoint called like the place keeps its own.
+     */
     private static void unknownAt(GuiGraphics g, MapCanvas canvas, MapLabel label, Prepared mark) {
         LabelShape shape = label.shape();
         double x = shape.anchorX(), z = shape.anchorZ();
@@ -143,23 +179,25 @@ final class LabelPainter {
         return new Prepared(line, glyphs, advances, kind.tracking, width);
     }
 
+    /** A name on a point or a rectangle, level. */
     private static void drawAt(GuiGraphics g, MapCanvas canvas, MapLabel label, Prepared text) {
         LabelShape shape = label.shape();
         LabelKind kind = label.kind();
         int cx = canvas.x(shape.anchorX()), cy = canvas.y(shape.anchorZ());
         double halfW = text.width() * kind.scale / 2, halfH = Minecraft.getInstance().font.lineHeight * kind.scale / 2;
         if (kind == LabelKind.TOWN || kind == LabelKind.REGION) {
+            // Big names are centred on their place and only nudged a little when that is taken.
             if (place(g, canvas, label, text, cx, cy, 0)) return;
             for (double[] step : NUDGES)
                 if (place(g, canvas, label, text, cx + (int) Math.round(step[0] * (halfW + PADDING)),
                         cy + (int) Math.round(step[1] * (2 * halfH + PADDING)), 0)) return;
             return;
         }
-        int x0 = cx, y0 = cy, x1 = cx, y1 = cy;
+        int x0 = cx, y0 = cy, x1 = cx, y1 = cy;            // the symbol the name goes beside: a point, or a small area
         if (shape instanceof LabelShape.Zone zone) {
             x0 = canvas.x(zone.west()); y0 = canvas.y(zone.north());
             x1 = canvas.x(zone.east()); y1 = canvas.y(zone.south());
-            if (2 * halfW <= (x1 - x0) * AREA_OVERHANG) {
+            if (2 * halfW <= (x1 - x0) * AREA_OVERHANG) {  // fits its area: centred in it, or nowhere
                 place(g, canvas, label, text, cx, cy, 0);
                 return;
             }
@@ -172,6 +210,7 @@ final class LabelPainter {
         }
     }
 
+    /** A name along a path, repeated down its length when the map is wide enough, never upside down. */
     private static void drawAlong(GuiGraphics g, MapCanvas canvas, MapLabel label, LabelShape.Trail trail, Prepared text) {
         int n = trail.size();
         pathSize = n;
@@ -184,7 +223,7 @@ final class LabelPainter {
         boolean curved = text.glyphs() != null && label.kind() == LabelKind.WATER;
         double total = arc[n - 1];
         double width = text.width() * label.kind().scale;
-        if (total < width / 1.3) return;
+        if (total < width / 1.3) return;                      // the line is shorter than its own name
         double gap = Math.max(width * REPEAT_WIDTHS, REPEAT_MIN_PIXELS);
         int copies = total <= width ? 1 : (int) ((total - width) / gap) + 1;
         double step = Math.max(width / 4, 6);
@@ -205,6 +244,7 @@ final class LabelPainter {
             }
             if (curved) {
                 if (bestScore < CURVED) continue;
+                // On the water when the river is wide enough on the screen, otherwise just above its bank.
                 double across = trail.width() * canvas.scale;
                 double lift = across >= textHeight * ON_WATER ? 0 : across / 2 + textHeight / 2 + 1;
                 placeCurved(g, canvas, label, text, bestStart, Math.min(width, total), lift);
@@ -217,7 +257,7 @@ final class LabelPainter {
             at(bestStart + length);
             double mx = (x0 + atX) / 2, my = (y0 + atY) / 2;
             double angle = Math.atan2(atY - y0, atX - x0);
-            if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += angle > 0 ? -Math.PI : Math.PI;
+            if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += angle > 0 ? -Math.PI : Math.PI;   // never upside down
             if (mx < canvas.left || mx > canvas.left + canvas.width || my < canvas.top || my > canvas.top + canvas.height) continue;
             double lift = label.kind().lift * textHeight;
             place(g, canvas, label, text, (int) Math.round(mx + Math.sin(angle) * lift),
@@ -225,6 +265,11 @@ final class LabelPainter {
         }
     }
 
+    /**
+     * Lays the name letter by letter along the path from {@code start} for {@code length} pixels, each letter turned
+     * to the line under it, {@code lift} pixels above the line; read left to right, never upside down. Draws it only
+     * if no letter touches anything already on the map.
+     */
     private static void placeCurved(GuiGraphics g, MapCanvas canvas, MapLabel label, Prepared text, double start, double length, double lift) {
         LabelKind kind = label.kind();
         Font font = Minecraft.getInstance().font;
@@ -232,7 +277,7 @@ final class LabelPainter {
         at(start);
         double firstX = atX;
         at(start + length);
-        boolean backwards = atX < firstX;
+        boolean backwards = atX < firstX;                    // the path runs right to left here: lay the letters from its far end
         int count = text.glyphs().length;
         if (glyphX.length < count) {
             glyphX = new double[count]; glyphY = new double[count]; glyphAngle = new double[count]; glyphBox = new int[count * 4];
@@ -276,12 +321,14 @@ final class LabelPainter {
         }
     }
 
+    /** Whether the stretch of the path around this arc position is anywhere near the view. */
     private static boolean roughlyInView(MapCanvas canvas, double position, double total) {
         at(Math.max(0, Math.min(total, position)));
         return atX > canvas.left - ANCHOR_MARGIN && atX < canvas.left + canvas.width + ANCHOR_MARGIN
                 && atY > canvas.top - ANCHOR_MARGIN && atY < canvas.top + canvas.height + ANCHOR_MARGIN;
     }
 
+    /** The point at this distance along the screen polyline, left in {@link #atX}, {@link #atY}. */
     private static void at(double distance) {
         int last = pathSize - 1;
         int lo = 0, hi = last;
@@ -295,10 +342,15 @@ final class LabelPainter {
         atY = sy[lo] + (sy[hi] - sy[lo]) * t;
     }
 
+    /**
+     * Draws the name centred on the pixel unless it leaves the view, touches something already drawn or comes too close
+     * to a name of the same kind (names along a line keep their own spacing); says whether it did.
+     */
     private static boolean place(GuiGraphics g, MapCanvas canvas, MapLabel label, Prepared text, int cx, int cy, float angle) {
         return place(g, canvas, label, text, cx, cy, angle, true);
     }
 
+    /** {@code named}: false for the «?» of a place whose name is not known, which is not a drawn name. */
     private static boolean place(GuiGraphics g, MapCanvas canvas, MapLabel label, Prepared text, int cx, int cy, float angle,
                                  boolean named) {
         LabelKind kind = label.kind();
@@ -337,6 +389,7 @@ final class LabelPainter {
         return true;
     }
 
+    /** A name still being written in ink: its letters appear from left to right, each fading in (the pose is at its top left). */
     private static void writing(GuiGraphics g, Font font, MapLabel label, Prepared text, float progress) {
         LabelKind kind = label.kind();
         String shown = kind.capitals ? label.text().getString().toUpperCase(Locale.ROOT) : label.text().getString();
@@ -349,6 +402,10 @@ final class LabelPainter {
         }
     }
 
+    /**
+     * Takes this screen rectangle for a name beside a mark or waypoint, drawn after the place names, if nothing is there
+     * yet; says whether it is free.
+     */
     static boolean claim(int x0, int y0, int x1, int y1) {
         if (BOXES.hits(x0, y0, x1, y1)) return false;
         BOXES.add(x0, y0, x1, y1);
@@ -356,19 +413,23 @@ final class LabelPainter {
         return true;
     }
 
+    /** Whether a place name with this text (case and edge spaces aside) was drawn by the last {@link #draw}. */
     static boolean drawsName(String name) {
         return DRAWN_NAMES.contains(name.strip().toLowerCase(Locale.ROOT));
     }
 
+    /** Whether this screen rectangle touches a name drawn by the last {@link #draw} (the large map's, this frame). */
     static boolean coversName(int x0, int y0, int x1, int y1) {
         return NAMES.hits(x0, y0, x1, y1);
     }
 
+    /** Ink with a paper halo, so a name reads over forest, roofs and water alike like print on a map. */
     private static void ink(GuiGraphics g, Font font, FormattedCharSequence text, int x, int colour) {
         font.drawInBatch8xOutline(text, x, 0, colour, HALO, g.pose().last().pose(), g.bufferSource(),
                 LightTexture.FULL_BRIGHT);
     }
 
+    /** The same, at this opacity (the ink animation); too faint to see is not drawn, as a zero alpha would read as opaque. */
     private static void ink(GuiGraphics g, Font font, FormattedCharSequence text, int x, int colour, float alpha) {
         if (alpha >= 1f) {
             ink(g, font, text, x, colour);

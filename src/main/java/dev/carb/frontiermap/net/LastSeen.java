@@ -13,11 +13,19 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Where the other players' animals were last seen, kept in the Overworld's data ({@code frontier_map_last_seen}) so
+ * they stay on the map in grey while the server has them unloaded, also after a restart. Written only by
+ * {@link MapPresence}, on the server thread; marked dirty only when a place, a name or an owner changes.
+ *
+ * <p>A memory never expires by itself. Past {@link #LIMIT} the one seen longest ago is dropped.
+ */
 final class LastSeen extends SavedData {
     static final String NAME = "frontier_map_last_seen";
     static final int LIMIT = 2048;
     private static final SavedData.Factory<LastSeen> FACTORY = new SavedData.Factory<>(LastSeen::new, LastSeen::load);
 
+    /** One animal as it was last seen. {@code seen} is the Overworld's game time. */
     record Memory(int x, int z, ResourceLocation type, String name, UUID owner, String ownerName, long seen) {
         boolean sameAs(MapPresence.Spot spot, int move) {
             int dx = spot.x() - x, dz = spot.z() - z;
@@ -38,6 +46,10 @@ final class LastSeen extends SavedData {
 
     Collection<Map.Entry<UUID, Memory>> all() { return memories.entrySet(); }
 
+    /**
+     * The animal is in sight as {@code spot} at {@code time}. The time is kept every check without marking the data
+     * dirty: it only orders the memories for the limit and is saved with the next real change.
+     */
     void see(MapPresence.Spot spot, long time, int move) {
         Memory old = memories.get(spot.id());
         if (old != null && old.sameAs(spot, move)) {
@@ -49,6 +61,7 @@ final class LastSeen extends SavedData {
         setDirty();
     }
 
+    /** The animal goes out of the loaded land: its exact last place, saved with its time. */
     void left(MapPresence.Spot spot, long time) {
         see(spot, time, 1);
         setDirty();
@@ -65,6 +78,8 @@ final class LastSeen extends SavedData {
             if (entry.getValue().seen() < time) { time = entry.getValue().seen(); oldest = entry.getKey(); }
         if (oldest != null) memories.remove(oldest);
     }
+
+    // ---- saving ----------------------------------------------------------------------------------------------
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {

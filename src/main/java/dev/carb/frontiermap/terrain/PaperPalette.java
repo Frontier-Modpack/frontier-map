@@ -2,6 +2,10 @@ package dev.carb.frontiermap.terrain;
 
 import net.minecraft.world.level.material.MapColor;
 
+/**
+ * The 256 packed map colours as ink on survey paper, ready for {@code NativeImage} (ABGR). Each colour keeps part of its
+ * hue and takes the rest from the sheet, so the land reads as a coloured survey and not as a vanilla map.
+ */
 public final class PaperPalette {
     public static final int PAPER_RGB = 0xEEE4CE;
     private static final double OWN_COLOUR = 0.62;
@@ -13,6 +17,7 @@ public final class PaperPalette {
         return ABGR[packed & 0xFF];
     }
 
+    /** The colour on paper of an opaque ABGR colour. */
     static int onPaper(int abgr) {
         int r = abgr & 0xFF;
         int g = abgr >> 8 & 0xFF;

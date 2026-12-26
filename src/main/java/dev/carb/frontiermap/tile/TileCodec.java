@@ -11,6 +11,10 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
+/**
+ * The tile file: magic "FMAP", format version, the chunks seen (one bit each), then the pixels deflated, with their CRC32.
+ * A file that fails any check is rejected as a whole, so a half-written tile can never draw garbage on the map.
+ */
 public final class TileCodec {
     static final int MAGIC = 0x464D4150;
     static final byte VERSION = 1;
@@ -54,6 +58,7 @@ public final class TileCodec {
         return new MapTile(pixels, seen);
     }
 
+    /** Only the chunks seen, from the head of a tile file, without reading the pixels. */
     public static long[] readSeen(InputStream source) throws IOException {
         DataInputStream in = new DataInputStream(source);
         if (in.readInt() != MAGIC || in.readByte() != VERSION)
@@ -64,20 +69,23 @@ public final class TileCodec {
         return seen;
     }
 
+    /** The tile in its file format, for a packet. */
     public static byte[] toBytes(MapTile tile) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024);
         try {
             write(tile, out);
         } catch (IOException e) {
-            throw new IllegalStateException(e);
+            throw new IllegalStateException(e);      // a byte array never fails
         }
         return out.toByteArray();
     }
 
+    /** Deflates any bytes (the pixels of chunk uploads). */
     public static byte[] deflateBytes(byte[] data) {
         return deflate(data);
     }
 
+    /** Inflates exactly {@code size} bytes, or fails: a packet that inflates to more or less is refused. */
     public static byte[] inflateExactly(byte[] compressed, int size) throws IOException {
         Inflater inflater = new Inflater();
         try {

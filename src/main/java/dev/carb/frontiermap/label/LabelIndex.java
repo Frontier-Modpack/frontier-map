@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/** Labels bucketed by 256-block cells, so a query only meets the labels near it. Built once per resource reload. */
 public final class LabelIndex {
     public static final LabelIndex EMPTY = new LabelIndex(List.of());
     private static final int CELL_SHIFT = 8;
@@ -40,9 +41,11 @@ public final class LabelIndex {
 
     public boolean isEmpty() { return size == 0; }
 
+    /** The label with this id ({@code <namespace>:<file name>}), or null. Never changed after the build: safe from any thread. */
     public MapLabel byId(ResourceLocation id) { return byId.get(id); }
     public int size() { return size; }
 
+    /** Adds every label whose bounds touch the rectangle, each once. Client thread only. */
     public void collect(double minX, double minZ, double maxX, double maxZ, List<MapLabel> out) {
         int stamp = ++queries;
         int x0 = Mth.floor(minX) >> CELL_SHIFT, x1 = Mth.floor(maxX) >> CELL_SHIFT;

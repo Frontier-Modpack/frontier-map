@@ -12,14 +12,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
+/**
+ * The packets that keep a player's map on the server. Every limit on what a client sends is checked
+ * while decoding, so a packet over a limit never reaches a handler: the connection drops it as malformed.
+ */
 public final class MapSyncPayloads {
+    /** Ids in one label packet, and of each list in the hello. */
     public static final int MAX_LABELS = 4096;
     public static final int MAX_ID = 256;
     public static final int MAX_WAYPOINT_ID = 64;
+    /** Tombstones of removed waypoints kept by the server. */
     public static final int MAX_REMOVED = 1024;
+    /** Tiles in one index packet or one request. */
     public static final int MAX_TILES_PER_PACKET = 256;
+    /** Chunks in one upload, and the deflated size of their pixels (worst case a little over 64 x 256). */
     public static final int MAX_CHUNKS_PER_PACKET = 64;
     public static final int MAX_CHUNK_BYTES = 20_000;
+    /** A tile file (TileCodec): its pixels deflated, never more than twice the raw size by its own check. */
     public static final int MAX_TILE_BYTES = 600_000;
     public static final int MASK_WORDS = 16;
 
@@ -29,12 +38,19 @@ public final class MapSyncPayloads {
         return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(FrontierMap.MODID, path));
     }
 
+    /** One tile's surveyed chunks, a bit each (the layout of {@code MapTile}). */
     public record TileMask(long key, long[] bits) {
         public TileMask {
             if (bits.length != MASK_WORDS) throw new IllegalArgumentException("a tile mask has 16 words");
         }
     }
 
+    // ---- server to client ----
+
+    /**
+     * The player's map as the server keeps it. {@code firstSync} when the server has never had this player's map: the
+     * client then also merges its own ink marks. {@code tiles} is how many tiles the index packets that follow will list.
+     */
     public record Hello(boolean firstSync, List<String> seen, List<String> known, List<String> fresh,
                         List<Waypoint> waypoints, List<String> removed, int tiles) implements CustomPacketPayload {
         public static final Type<Hello> TYPE = typeOf("map_hello");
@@ -54,6 +70,7 @@ public final class MapSyncPayloads {
         public Type<Hello> type() { return TYPE; }
     }
 
+    /** Part of the survey index; {@code last} on the final part (also when there are no tiles at all). */
     public record Index(List<TileMask> tiles, boolean last) implements CustomPacketPayload {
         public static final Type<Index> TYPE = typeOf("map_index");
         static final StreamCodec<FriendlyByteBuf, Index> CODEC = StreamCodec.of((buf, i) -> {
@@ -65,6 +82,7 @@ public final class MapSyncPayloads {
         public Type<Index> type() { return TYPE; }
     }
 
+    /** One whole tile as the server keeps it, in the tile file format. */
     public record Tile(long key, byte[] data) implements CustomPacketPayload {
         public static final Type<Tile> TYPE = typeOf("map_tile");
         static final StreamCodec<FriendlyByteBuf, Tile> CODEC = StreamCodec.of((buf, t) -> {
@@ -76,6 +94,9 @@ public final class MapSyncPayloads {
         public Type<Tile> type() { return TYPE; }
     }
 
+    // ---- client to server ----
+
+    /** The tiles the client lacks chunks of. */
     public record Want(List<Long> keys) implements CustomPacketPayload {
         public static final Type<Want> TYPE = typeOf("map_want");
         static final StreamCodec<FriendlyByteBuf, Want> CODEC = StreamCodec.of(
@@ -86,6 +107,7 @@ public final class MapSyncPayloads {
         public Type<Want> type() { return TYPE; }
     }
 
+    /** Surveyed chunks: positions (packed like {@code ChunkPos#toLong}) and their 256 colours each, deflated together. */
     public record Chunks(List<Long> chunks, byte[] pixels) implements CustomPacketPayload {
         public static final Type<Chunks> TYPE = typeOf("map_chunks");
         static final StreamCodec<FriendlyByteBuf, Chunks> CODEC = StreamCodec.of((buf, c) -> {
@@ -97,6 +119,7 @@ public final class MapSyncPayloads {
         public Type<Chunks> type() { return TYPE; }
     }
 
+    /** What happened to some place names: {@link MapSyncPayloads#SEEN} and the other kinds. */
     public record Labels(int kind, List<String> ids) implements CustomPacketPayload {
         public static final Type<Labels> TYPE = typeOf("map_labels");
         static final StreamCodec<FriendlyByteBuf, Labels> CODEC = StreamCodec.of((buf, l) -> {
@@ -110,6 +133,7 @@ public final class MapSyncPayloads {
 
     public static final int SEEN = 0, KNOWN = 1, FRESH = 2, SETTLED = 3;
 
+    /** Waypoints added or changed (one at a time in play, many at the first merge), and ids removed. */
     public record Waypoints(List<Waypoint> put, List<String> removed) implements CustomPacketPayload {
         public static final Type<Waypoints> TYPE = typeOf("map_waypoints");
         static final StreamCodec<FriendlyByteBuf, Waypoints> CODEC = StreamCodec.of((buf, w) -> {
@@ -120,6 +144,8 @@ public final class MapSyncPayloads {
         @Override
         public Type<Waypoints> type() { return TYPE; }
     }
+
+    // ---- codecs ----
 
     private interface Writer<T> { void write(FriendlyByteBuf buf, T value); }
 

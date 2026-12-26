@@ -3,6 +3,7 @@ package dev.carb.frontiermap.api;
 import java.util.List;
 import net.minecraft.network.chat.Component;
 
+/** A path in block coordinates; width is in GUI pixels. */
 public record MapPolyline(List<Point> points, int argb, float width, Component title) {
     public record Point(double x, double z) {}
 

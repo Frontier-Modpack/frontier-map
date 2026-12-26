@@ -18,6 +18,11 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import java.util.function.Consumer;
 
+/**
+ * The server's say on player waypoints, and the home of the server options ({@code frontier_map-server.toml}),
+ * including those {@link MapPresence} reads. Optional on both sides: a server without the mod never sends it, so waypoints
+ * stay allowed, and a client without the mod simply never receives it. No client class is referenced here.
+ */
 public final class WaypointRules {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
     private static final ModConfigSpec.BooleanValue ALLOW = BUILDER
@@ -49,6 +54,7 @@ public final class WaypointRules {
         public Type<Payload> type() { return TYPE; }
     }
 
+    /** Set by the client entry point, so this class never has to name client code. */
     public static void onClient(Consumer<Boolean> receiver) { clientReceiver = receiver; }
 
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
@@ -62,6 +68,7 @@ public final class WaypointRules {
         if (event.getEntity() instanceof ServerPlayer player) send(player, allowed());
     }
 
+    /** The config watcher runs on its own thread: the check moves to the server's. */
     public static void onConfigReload(ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() != SPEC) return;
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
@@ -82,8 +89,10 @@ public final class WaypointRules {
 
     private static boolean allowed() { return !SPEC.isLoaded() || ALLOW.get(); }
 
+    /** Whether waypoint changes from clients are taken ({@link ServerMapSync}). */
     static boolean allowedNow() { return allowed(); }
 
+    /** Read by {@link MapPresence}; both default to true until the config is loaded. */
     static boolean showPlayers() { return !SPEC.isLoaded() || SHOW_PLAYERS.get(); }
 
     static boolean showPlayerCreatures() { return !SPEC.isLoaded() || SHOW_PLAYER_CREATURES.get(); }

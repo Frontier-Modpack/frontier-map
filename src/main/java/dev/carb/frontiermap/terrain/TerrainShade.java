@@ -1,5 +1,9 @@
 package dev.carb.frontiermap.terrain;
 
+/**
+ * Turns colours and heights into packed map colours with the rule of vanilla maps: a block higher than its northern
+ * neighbour is lit, a lower one is in shade, and water gets darker with depth. The checker term gives vanilla's dither.
+ */
 public final class TerrainShade {
     static final int LOW = 0;
     static final int NORMAL = 1;

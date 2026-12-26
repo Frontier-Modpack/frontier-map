@@ -9,12 +9,18 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 
+/**
+ * Every map key, rebindable in Controls. Defaults: comma opens the large map, full stop toggles the minimap, zoom on
+ * the equal and minus keys, the arrows pan, F follows the player, L shows or hides the place names.
+ */
 public final class MapKeys {
     private static final String CATEGORY = "key.categories.frontier_map";
 
     public static final KeyMapping OPEN = key("open", KeyConflictContext.IN_GAME, GLFW.GLFW_KEY_M);
     public static final KeyMapping TOGGLE_MINIMAP = key("toggle_minimap", KeyConflictContext.IN_GAME, GLFW.GLFW_KEY_PERIOD);
+    /** Unbound by default, like the pack's waypoint key. */
     public static final KeyMapping ADD_WAYPOINT = key("add_waypoint", KeyConflictContext.IN_GAME, GLFW.GLFW_KEY_UNKNOWN);
+    /** Unbound by default: the signs in view are on, and few players will want them off. */
     public static final KeyMapping TOGGLE_SIGHTS = key("toggle_sights", KeyConflictContext.IN_GAME, GLFW.GLFW_KEY_UNKNOWN);
     public static final KeyMapping TOGGLE_LABELS = key("toggle_labels", KeyConflictContext.GUI, GLFW.GLFW_KEY_L);
     public static final KeyMapping ZOOM_IN = key("zoom_in", KeyConflictContext.UNIVERSAL, GLFW.GLFW_KEY_EQUAL);
