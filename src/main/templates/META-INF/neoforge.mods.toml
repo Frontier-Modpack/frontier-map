@@ -11,7 +11,7 @@ authors="Carb"
 displayURL="https://github.com/Frontier-Modpack/frontier-map"
 logoFile="frontier_map_logo.png"
 description='''
-A survey map on paper for the Frontier Rails modpack: land you have seen is drawn on a blank sheet, with your own waypoints and no cave layers or coordinates. Needed only on the client; on a server it is optional and adds the option to turn waypoints off.
+A survey map on paper for the Dustwater modpack: land you have seen is drawn on a blank sheet, with your own waypoints and no cave layers or coordinates. Needed only on the client; on a server it is optional and adds the option to turn waypoints off.
 '''
 
 [[dependencies.${mod_id}]]

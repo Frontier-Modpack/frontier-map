@@ -2,7 +2,7 @@
 
 # Frontier Map
 
-A custom map mod made specifically for the upcoming **Frontier Rails** modpack.
+A custom map mod made specifically for the upcoming **Dustwater** modpack.
 Can be used as a standalone map mod if you like it, but don't expect a fully fledged map mod.
 
 No coordinates. No cave layers. Overworld only.

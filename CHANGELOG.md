@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- The modpack this mod is made for is now called Dustwater
+
+Minecraft 1.21.1, NeoForge.
+
 ## 0.1.0
 
 First public beta.
