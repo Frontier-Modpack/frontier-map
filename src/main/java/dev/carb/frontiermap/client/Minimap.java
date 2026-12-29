@@ -96,12 +96,14 @@ public final class Minimap {
         ZoneHint.draw(g,canvas);
         BuildingPainter.draw(g,canvas,false,Integer.MIN_VALUE,Integer.MIN_VALUE);
         canvas.overlays(g,Integer.MIN_VALUE,Integer.MIN_VALUE,false);
+        PinPainter.draw(g,canvas,Integer.MIN_VALUE,Integer.MIN_VALUE,true);
         MapPeople.draw(g,canvas,Integer.MIN_VALUE,Integer.MIN_VALUE);
         canvas.player(g,mc.player,player.x,player.z,mc.player.getYRot(),VIEW_CONE);
         PingRings.draw(g,canvas,Integer.MIN_VALUE,Integer.MIN_VALUE,true);
         g.disableScissor();
         MapCanvas.frame(g,"minimap_frame",left-2,top-2,size+4,size+4,48,8);
         MapCanvas.compass(g,left-2,top-2,size+4,size+4,8);
+        canvas.framedFaces(g);
         float textScale = textScale();
         // A name just learned by a player standing in its place fades in over the zone name, stays, and gives it back.
         float learned = LabelCues.announcement() == null ? 0f : LabelCues.announcementAlpha();

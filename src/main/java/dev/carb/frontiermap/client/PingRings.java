@@ -11,7 +11,6 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Matrix4f;
@@ -37,22 +36,11 @@ public final class PingRings {
     private static final long SEND_GAP = MapPings.COOLDOWN_MS + 100;
     /** One colour per player online, readable on the survey paper; the first is the view cone's red. */
     private static final int[] COLOURS = {0xB5301E, 0x2466B8, 0x2E8B3D, 0x7B3FA0, 0xD9791A, 0x14898C, 0xC23B86, 0x5A6B1E};
-    private static final int DARK = 0x2B1A10;     // the face's outline
     private static final float THICK = 1.5f, EDGE = 0.75f, DOT = 1.75f;
     private static final float LARGE_RADIUS = 22, MINIMAP_RADIUS = 12, EDGE_RADIUS = 7;
     /** Space kept between a ring on the map's edge and the frame. */
     private static final float EDGE_INSET = EDGE_RADIUS + 2;
     private static final float HOVER = 8;
-    private static final int SEGMENTS = 40;
-    private static final float[] COS = new float[SEGMENTS + 1], SIN = new float[SEGMENTS + 1];
-    static {
-        for (int i = 0; i <= SEGMENTS; i++) {
-            double a = Math.PI * 2 * i / SEGMENTS;
-            COS[i] = (float) Math.cos(a);
-            SIN[i] = (float) Math.sin(a);
-        }
-    }
-
     private record Ping(int x, int z, String name, int rgb, long born) {}
 
     private static final List<Ping> active = new ArrayList<>();
@@ -79,7 +67,7 @@ public final class PingRings {
      * The sender's place among the players online, in the same order on every client: different players get different
      * colours (a hash of the id could give two players the same one), and all see the same colour for each.
      */
-    private static int colourOf(Minecraft mc, UUID from) {
+    static int colourOf(Minecraft mc, UUID from) {
         ClientPacketListener connection = mc.getConnection();
         if (connection == null) return COLOURS[0];
         int place = 0;
@@ -94,10 +82,16 @@ public final class PingRings {
      */
     static void send(int x, int z) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
-        long now = Util.getMillis();
-        if (connection == null || !connection.hasChannel(MapPings.Ping.TYPE) || now - lastSent < SEND_GAP) return;
-        lastSent = now;
+        if (connection == null || !connection.hasChannel(MapPings.Ping.TYPE) || !takeTurn()) return;
         PacketDistributor.sendToServer(new MapPings.Ping(x, z));
+    }
+
+    /** Keeps the pace the server asks for, for pings and pinned places alike: false when it is too soon for another. */
+    static boolean takeTurn() {
+        long now = Util.getMillis();
+        if (now - lastSent < SEND_GAP) return false;
+        lastSent = now;
+        return true;
     }
 
     static void clear() {
@@ -150,26 +144,11 @@ public final class PingRings {
             float grow = 1 - (1 - f) * (1 - f) * (1 - f);
             float r = 2 + (radius - 2) * grow;
             float alpha = 1 - f;
-            band(buffer, pose, x, y, r - EDGE, r + THICK + EDGE, DARK, alpha * 0.55f);
-            band(buffer, pose, x, y, r, r + THICK, rgb, alpha);
+            Rings.band(buffer, pose, x, y, r - EDGE, r + THICK + EDGE, Rings.DARK, alpha * 0.55f);
+            Rings.band(buffer, pose, x, y, r, r + THICK, rgb, alpha);
         }
         float dot = 1 - age / (float) LIFE;
-        band(buffer, pose, x, y, 0, DOT + EDGE, DARK, dot * 0.55f);
-        band(buffer, pose, x, y, 0, DOT, rgb, dot);
-    }
-
-    /** A flat ring between two radii, as quads wound like {@link GuiGraphics#fill}. */
-    private static void band(VertexConsumer buffer, Matrix4f pose, float x, float y, float inner, float outer,
-                             int rgb, float alpha) {
-        int a = Mth.clamp(Math.round(alpha * 255), 0, 255);
-        if (a == 0) return;
-        int argb = a << 24 | rgb;
-        inner = Math.max(0, inner);
-        for (int i = 0; i < SEGMENTS; i++) {
-            buffer.addVertex(pose, x + COS[i] * inner, y + SIN[i] * inner, 0).setColor(argb);
-            buffer.addVertex(pose, x + COS[i + 1] * inner, y + SIN[i + 1] * inner, 0).setColor(argb);
-            buffer.addVertex(pose, x + COS[i + 1] * outer, y + SIN[i + 1] * outer, 0).setColor(argb);
-            buffer.addVertex(pose, x + COS[i] * outer, y + SIN[i] * outer, 0).setColor(argb);
-        }
+        Rings.band(buffer, pose, x, y, 0, DOT + EDGE, Rings.DARK, dot * 0.55f);
+        Rings.band(buffer, pose, x, y, 0, DOT, rgb, dot);
     }
 }

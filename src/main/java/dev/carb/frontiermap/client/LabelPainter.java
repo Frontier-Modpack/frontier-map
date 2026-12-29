@@ -62,6 +62,9 @@ final class LabelPainter {
     private static final Boxes BOXES = new Boxes();
     /** Only the names drawn this frame: the building icons stand aside for them ({@link #coversName}). */
     private static final Boxes NAMES = new Boxes();
+    /** The rectangles of the place names drawn this frame («?» too), and in the same order the label of each ({@link #labelAt}). */
+    private static final Boxes LABEL_BOXES = new Boxes();
+    private static final List<MapLabel> LABEL_OF_BOX = new ArrayList<>();
     /** The names drawn this frame by kind, for the gap between two names of the same kind. */
     private static final Boxes[] BY_KIND = new Boxes[LabelKind.values().length];
     static { for (int i = 0; i < BY_KIND.length; i++) BY_KIND[i] = new Boxes(); }
@@ -91,6 +94,8 @@ final class LabelPainter {
     static void draw(GuiGraphics g, MapCanvas canvas) {
         NAMES.clear();
         DRAWN_NAMES.clear();
+        LABEL_BOXES.clear();
+        LABEL_OF_BOX.clear();
         BOXES.clear();
         for (Boxes b : BY_KIND) b.clear();
         canvas.occupy(BOXES);           // also when no name is drawn: the names beside the marks claim their room here
@@ -185,7 +190,8 @@ final class LabelPainter {
         LabelKind kind = label.kind();
         int cx = canvas.x(shape.anchorX()), cy = canvas.y(shape.anchorZ());
         double halfW = text.width() * kind.scale / 2, halfH = Minecraft.getInstance().font.lineHeight * kind.scale / 2;
-        if (kind == LabelKind.TOWN || kind == LabelKind.REGION) {
+        boolean pinned = PinPainter.covers(canvas, cx, cy);
+        if (!pinned && (kind == LabelKind.TOWN || kind == LabelKind.REGION)) {
             // Big names are centred on their place and only nudged a little when that is taken.
             if (place(g, canvas, label, text, cx, cy, 0)) return;
             for (double[] step : NUDGES)
@@ -194,7 +200,10 @@ final class LabelPainter {
             return;
         }
         int x0 = cx, y0 = cy, x1 = cx, y1 = cy;            // the symbol the name goes beside: a point, or a small area
-        if (shape instanceof LabelShape.Zone zone) {
+        if (pinned) {                                      // whatever its kind, the name goes beside the pin
+            x0 -= PinPainter.RADIUS; y0 -= PinPainter.RADIUS;
+            x1 += PinPainter.RADIUS; y1 += PinPainter.RADIUS;
+        } else if (shape instanceof LabelShape.Zone zone) {
             x0 = canvas.x(zone.west()); y0 = canvas.y(zone.north());
             x1 = canvas.x(zone.east()); y1 = canvas.y(zone.south());
             if (2 * halfW <= (x1 - x0) * AREA_OVERHANG) {  // fits its area: centred in it, or nowhere
@@ -306,6 +315,8 @@ final class LabelPainter {
         for (int i = 0; i < count; i++) {
             BOXES.add(glyphBox[i * 4], glyphBox[i * 4 + 1], glyphBox[i * 4 + 2], glyphBox[i * 4 + 3]);
             NAMES.add(glyphBox[i * 4], glyphBox[i * 4 + 1], glyphBox[i * 4 + 2], glyphBox[i * 4 + 3]);
+            LABEL_BOXES.add(glyphBox[i * 4], glyphBox[i * 4 + 1], glyphBox[i * 4 + 2], glyphBox[i * 4 + 3]);
+            LABEL_OF_BOX.add(label);
         }
         DRAWN_NAMES.add(label.text().getString().strip().toLowerCase(Locale.ROOT));
         var pose = g.pose();
@@ -367,6 +378,8 @@ final class LabelPainter {
         if (spaced && sameKind.hits(x0 - SAME_KIND_GAP, y0 - SAME_KIND_GAP, x1 + SAME_KIND_GAP, y1 + SAME_KIND_GAP)) return false;
         BOXES.add(x0, y0, x1, y1);
         NAMES.add(x0, y0, x1, y1);
+        LABEL_BOXES.add(x0, y0, x1, y1);
+        LABEL_OF_BOX.add(label);
         if (spaced) sameKind.add(x0, y0, x1, y1);
         if (named) DRAWN_NAMES.add(label.text().getString().strip().toLowerCase(Locale.ROOT));
         var pose = g.pose();
@@ -411,6 +424,12 @@ final class LabelPainter {
         BOXES.add(x0, y0, x1, y1);
         NAMES.add(x0, y0, x1, y1);
         return true;
+    }
+
+    /** The place name, or the «?» of a place, the last {@link #draw} put under this point, or null. */
+    static MapLabel labelAt(double x, double y) {
+        int box = LABEL_BOXES.at(x, y);
+        return box < 0 ? null : LABEL_OF_BOX.get(box);
     }
 
     /** Whether a place name with this text (case and edge spaces aside) was drawn by the last {@link #draw}. */

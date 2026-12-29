@@ -68,6 +68,7 @@ public final class MapClient {
         MapSyncClient.reset();
         closeStore();
         PingRings.clear();
+        MapPins.clear();
         MapWaypoints.forgetServerRule();
         MapPeople.clear();
         dev.carb.frontiermap.building.MapBuildings.clearFlags();
@@ -119,6 +120,7 @@ public final class MapClient {
         if (store == null || mc.level == null || mc.player == null)
             return;
         MapSyncClient.tick();
+        MapPins.tick(mc);
         boolean active = FrontierMapApi.enabled() && mc.level.dimension() == Level.OVERWORLD;
         // Away from the Overworld, in a scene or with the map off, pings are not kept for later.
         if (!active || !FrontierMapApi.hudVisible()) PingRings.clear();
@@ -137,7 +139,9 @@ public final class MapClient {
             MapPeople.tick(mc, Minimap.visible() || MapScreen.showing(mc.screen));
             // Nothing is drawing: keep the queue short and let unused tile textures go.
             if (!Minimap.visible() && !MapScreen.showing(mc.screen)) textures.update();
-            if (overlaysInvalidated || (++ticks % 10 == 0 && (Minimap.visible() || MapScreen.showing(mc.screen)))) {
+            // A pinned place in the view takes its icon and name from the marks, even with no map showing.
+            if (overlaysInvalidated || (++ticks % 10 == 0 && (Minimap.visible() || MapScreen.showing(mc.screen)
+                    || MapSettings.sightsShown() && !MapPins.shown().isEmpty()))) {
                 overlaysInvalidated = false;
                 MapCanvas.collect();
                 placeLabel = FrontierMapApi.placeLabel();

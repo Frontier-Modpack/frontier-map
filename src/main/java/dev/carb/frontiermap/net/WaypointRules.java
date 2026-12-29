@@ -38,6 +38,10 @@ public final class WaypointRules {
                     "at any distance in the Overworld. Out of the loaded land they stay in grey where they were last seen.",
                     "When false nothing is sent, but the server keeps remembering where they were.")
             .define("showPlayerCreatures", true);
+    private static final ModConfigSpec.IntValue PIN_MINUTES = BUILDER
+            .comment("How many minutes a place stays pinned for everyone after a player double clicks it on the large map.",
+                    "0 turns pinned places off; so does allowWaypoints = false. Pings on the map work either way.")
+            .defineInRange("pinMinutes", PlacePins.DEFAULT_MINUTES, 0, 120);
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     private static volatile Consumer<Boolean> clientReceiver = allowed -> {};
@@ -72,7 +76,10 @@ public final class WaypointRules {
     public static void onConfigReload(ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() != SPEC) return;
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        if (server != null) server.execute(() -> broadcastIfChanged(server));
+        if (server != null) server.execute(() -> {
+            broadcastIfChanged(server);
+            PlacePins.rulesChanged(server);
+        });
     }
 
     private static void broadcastIfChanged(MinecraftServer server) {
@@ -91,6 +98,9 @@ public final class WaypointRules {
 
     /** Whether waypoint changes from clients are taken ({@link ServerMapSync}). */
     static boolean allowedNow() { return allowed(); }
+
+    /** For {@link PlacePins}: how long a pin stands, 0 when there are none. */
+    static int pinMinutes() { return !allowed() ? 0 : SPEC.isLoaded() ? PIN_MINUTES.get() : PlacePins.DEFAULT_MINUTES; }
 
     /** Read by {@link MapPresence}; both default to true until the config is loaded. */
     static boolean showPlayers() { return !SPEC.isLoaded() || SHOW_PLAYERS.get(); }

@@ -30,7 +30,7 @@ import java.util.function.Consumer;
 public final class MapPings {
     /** At most one ping per player in this time. */
     public static final long COOLDOWN_MS = 2000;
-    private static final int MAX_NAME = 64;
+    static final int MAX_NAME = 64;
 
     /** Last accepted ping per player, server thread only; forgotten at logout. */
     private static final Map<UUID, Long> LAST = new HashMap<>();
@@ -69,22 +69,29 @@ public final class MapPings {
         registrar.playToClient(Shown.TYPE, Shown.CODEC, (shown, context) -> clientReceiver.accept(shown));
     }
 
-    /** Runs on the server thread. Anything out of place is dropped without a word. */
+    /** Runs on the server thread. */
     private static void onPing(Ping ping, IPayloadContext context) {
-        if (!(context.player() instanceof ServerPlayer player)) return;
+        if (context.player() instanceof ServerPlayer player) ping(player, ping.x(), ping.z(), Util.getMillis());
+    }
+
+    /** Shows a ping to everyone in the Overworld. Anything out of place is dropped without a word, and answers false. */
+    static boolean ping(ServerPlayer player, int x, int z, long now) {
         ServerLevel level = player.serverLevel();
         // The map is drawn only in the Overworld.
-        if (level.dimension() != Level.OVERWORLD) return;
-        if (!level.getWorldBorder().isWithinBounds(ping.x() + 0.5, ping.z() + 0.5)) return;
-        long now = Util.getMillis();
+        if (level.dimension() != Level.OVERWORLD) return false;
+        if (!level.getWorldBorder().isWithinBounds(x + 0.5, z + 0.5)) return false;
         Long last = LAST.get(player.getUUID());
-        if (last != null && now - last < COOLDOWN_MS) return;
+        if (last != null && now - last < COOLDOWN_MS) return false;
         LAST.put(player.getUUID(), now);
-        String name = player.getGameProfile().getName();
-        if (name.length() > MAX_NAME) name = name.substring(0, MAX_NAME);
-        Shown shown = new Shown(ping.x(), ping.z(), player.getUUID(), name);
+        Shown shown = new Shown(x, z, player.getUUID(), nameOf(player));
         for (ServerPlayer other : level.players())
             if (MapReceivers.has(other, Shown.TYPE)) PacketDistributor.sendToPlayer(other, shown);
+        return true;
+    }
+
+    static String nameOf(ServerPlayer player) {
+        String name = player.getGameProfile().getName();
+        return name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
     }
 
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) { LAST.remove(event.getEntity().getUUID()); }

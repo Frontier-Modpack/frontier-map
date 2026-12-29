@@ -16,7 +16,7 @@ Works client-side only. If it's installed on the server too, it unlocks some ext
 - **Create integration** (optional): tracks, stations, signals and moving trains on the full-screen map
 - **Server-side functionalities**:
   - See players and tamed livestock at any distance
-  - Ping a spot on the map for everyone
+  - Ping a spot on the map for everyone, or pin a known place for a few minutes
   - Explored map and waypoints are also saved on the server
   - Server configuration to disable waypoints, player and animal radars
 

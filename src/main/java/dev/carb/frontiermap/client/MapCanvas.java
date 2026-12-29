@@ -34,6 +34,10 @@ final class MapCanvas {
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private static boolean layerFailed;
     private static final List<MapMark> marks = new ArrayList<>();
+    /** The marks that players can pin, by id. */
+    private static final Map<String, MapMark> places = new HashMap<>();
+    /** Pixels around a small icon that still count as a click on it. */
+    private static final int CLICK_SLACK = 2;
     private static final List<MapArea> areas = new ArrayList<>();
     private static final List<MapPolyline> lines = new ArrayList<>();
     final int left, top, width, height;
@@ -49,14 +53,18 @@ final class MapCanvas {
     }
 
     static void collect() {
-        collect(FrontierMapApi.markLayers(), marks, Comparator.comparingInt(MapMark::order));
+        Map<String, MapMark> found = collect(FrontierMapApi.markLayers(), marks, Comparator.comparingInt(MapMark::order));
+        places.clear();
+        found.forEach((id, mark) -> { if (mark.place()) places.put(id, mark); });
         collect(FrontierMapApi.areaLayers(), areas, null);
         collect(FrontierMapApi.lineLayers(), lines, null);
     }
 
-    static void clear() { marks.clear(); areas.clear(); lines.clear(); }
+    static Map<String, MapMark> places() { return places; }
 
-    private static <T> void collect(List<MapLayer<T>> layers, List<T> target, Comparator<T> order) {
+    static void clear() { marks.clear(); places.clear(); areas.clear(); lines.clear(); }
+
+    private static <T> Map<String, T> collect(List<MapLayer<T>> layers, List<T> target, Comparator<T> order) {
         Map<String, T> out = new LinkedHashMap<>();
         for (MapLayer<T> layer : layers) {
             try {
@@ -72,6 +80,7 @@ final class MapCanvas {
             target.clear();
             target.addAll(next);
         }
+        return out;
     }
 
     int x(double block) { return Mth.floor(left + width / 2.0 + (block - centerX) * scale); }
@@ -110,8 +119,11 @@ final class MapCanvas {
 
     /** How big townsfolk and players are drawn: the minimap takes them a little smaller. */
     float peopleScale = 1f;
-    /** On the minimap: a player out of the view is drawn on its edge, towards where they are. */
+    /** On the minimap: a player out of the view sits astride its frame, towards where they are ({@link #framedFaces}). */
     boolean edgePlayers;
+    /** The faces that touch the frame, kept while the view is drawn and laid over the frame afterwards. */
+    private final List<FramedFace> framed = new ArrayList<>();
+    private record FramedFace(PlayerSkin skin, double x, double y) {}
 
     /** The place names, between the terrain and everything else. Large map only: the minimap carries no writing. */
     void labels(GuiGraphics g) { LabelPainter.draw(g, this); }
@@ -127,6 +139,7 @@ final class MapCanvas {
             int size = waypointSize(w), x = x(w.x() + 0.5) - size / 2, y = y(w.z() + 0.5) - size / 2;
             boxes.add(x, y, x + size, y + size);
         }
+        PinPainter.occupy(this, boxes);
         // Lines are obstacles too, so a name does not sit on a railway or a trail.
         for (MapPolyline line : lines) {
             int half = Math.max(1, Mth.ceil(line.width() / 2));
@@ -305,6 +318,19 @@ final class MapCanvas {
         if (colour != 0) g.fill(x, y + font.lineHeight, x + w, y + font.lineHeight + 1, 0xFF000000 | colour);
     }
 
+    /** The place whose icon is under the pointer, the topmost if they overlap, or null. */
+    MapPlace placeMarkAt(double mouseX, double mouseY) {
+        Map.Entry<String, MapMark> hit = null;
+        for (Map.Entry<String, MapMark> place : places.entrySet()) {
+            MapMark m = place.getValue();
+            MapIcon icon = m.icon();
+            int x = x(m.x() + 0.5) - icon.anchorX(), y = y(m.z() + 0.5) - icon.anchorY();
+            if (mouseX >= x - CLICK_SLACK && mouseX < x + icon.width() + CLICK_SLACK && mouseY >= y - CLICK_SLACK
+                    && mouseY < y + icon.height() + CLICK_SLACK && (hit == null || m.order() >= hit.getValue().order())) hit = place;
+        }
+        return hit == null ? null : MapPlace.of(hit.getKey(), hit.getValue());
+    }
+
     /** The waypoint under the pointer, the topmost if they overlap. */
     Waypoint waypointAt(double mouseX, double mouseY) {
         List<Waypoint> shown = waypointList();
@@ -355,40 +381,50 @@ final class MapCanvas {
     }
 
     /**
-     * Another player's face, like the own one but without the view cone; skipped when out of the view, so the
-     * minimap leaves out who is out of sight. True when the pointer is on it.
+     * Another player's face, like the own one but without the view cone. Out of the view it is skipped, or kept for
+     * the frame when {@link #edgePlayers} is on. True when the pointer is on it.
      */
     boolean face(GuiGraphics g, PlayerSkin skin, double px, double pz, double mouseX, double mouseY) {
         int cx = x(px), cy = y(pz), half = FACE/2 + 1;
-        if (cx + half <= left || cy + half <= top || cx - half >= left + width || cy - half >= top + height) {
-            if (edgePlayers) edgeFace(g, skin, cx, cy);
-            return false;
-        }
+        if (edgePlayers && frameFace(skin, cx, cy)) return false;
+        if (cx + half <= left || cy + half <= top || cx - half >= left + width || cy - half >= top + height) return false;
         faceAt(g, skin, cx, cy);
         return mouseX >= cx-half && mouseX < cx+half && mouseY >= cy-half && mouseY < cy+half;
     }
 
     /**
-     * A face out of the view, held on the edge of the minimap along the line from its middle (the own player) to
-     * where the other one is, a little smaller than the faces inside. Straight arithmetic, no allocation.
+     * Keeps a face that touches the minimap's frame or lies beyond it. It is held on the middle of the frame, along the
+     * line from the middle of the view (the own player) to where the other one is. False for a face clear of the frame.
      */
-    private void edgeFace(GuiGraphics g, PlayerSkin skin, int cx, int cy) {
-        double mx = left + width / 2.0, my = top + height / 2.0, dx = cx - mx, dy = cy - my;
-        // Clear of the minimap's frame, which covers the outer pixels of the view.
-        double room = FACE * peopleScale * EDGE_SCALE / 2 + EDGE_INSET;
-        double t = Math.min((width / 2.0 - room) / Math.max(Math.abs(dx), 1e-6), (height / 2.0 - room) / Math.max(Math.abs(dy), 1e-6));
-        float saved = peopleScale;
-        peopleScale = saved * EDGE_SCALE;
-        faceAt(g, skin, (int) Math.round(mx + dx * t), (int) Math.round(my + dy * t));
-        peopleScale = saved;
+    private boolean frameFace(PlayerSkin skin, int cx, int cy) {
+        double halfW = width / 2.0, halfH = height / 2.0, dx = cx - (left + halfW), dy = cy - (top + halfH);
+        double clear = FRAME_INNER + (FACE / 2.0 + 1) * peopleScale;
+        if (Math.abs(dx) <= halfW - clear && Math.abs(dy) <= halfH - clear) return false;
+        double t = Math.min(1, Math.min((halfW - FRAME_MIDDLE) / Math.max(Math.abs(dx), 1e-6),
+                (halfH - FRAME_MIDDLE) / Math.max(Math.abs(dy), 1e-6)));
+        framed.add(new FramedFace(skin, left + halfW + dx * t, top + halfH + dy * t));
+        return true;
     }
 
-    private static final float EDGE_SCALE = 0.8f;
-    /**
-     * The minimap frame's border reaches 7 px inside the view (border 8, drawn 2 px outside, plus a pixel); the faces sit
-     * 2 px nearer the edge than that.
-     */
-    private static final int EDGE_INSET = 5;
+    /** Draws the kept faces over the frame, at full size so they stand out of it on both sides. Call without a scissor. */
+    void framedFaces(GuiGraphics g) {
+        double gui = Minecraft.getInstance().getWindow().getGuiScale();
+        float saved = peopleScale;
+        peopleScale = 1;
+        for (FramedFace face : framed) {
+            g.pose().pushPose();
+            // On whole screen pixels, so the face stays sharp at every GUI scale.
+            g.pose().translate(Math.round(face.x() * gui) / gui, Math.round(face.y() * gui) / gui, 0);
+            faceAt(g, face.skin(), 0, 0);
+            g.pose().popPose();
+        }
+        peopleScale = saved;
+        framed.clear();
+    }
+
+    /** The minimap's frame, 7 px of wood drawn from 2 px outside the view: its middle and its inner side, from the view's edge. */
+    private static final double FRAME_MIDDLE = 1.5;
+    private static final int FRAME_INNER = 5;
 
     /**
      * An animal's own picture with a 1 px outline hugging its shape, a little larger than a face so it reads: brass

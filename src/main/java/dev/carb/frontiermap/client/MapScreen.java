@@ -4,6 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.carb.frontiermap.api.FrontierMapApi;
 import dev.carb.frontiermap.compat.CreateTrains;
+import dev.carb.frontiermap.label.MapLabel;
+import dev.carb.frontiermap.net.PinBoard;
 import dev.carb.frontiermap.store.MapStore;
 import dev.carb.frontiermap.store.Waypoint;
 import dev.carb.frontiermap.tile.MapTile;
@@ -34,7 +36,7 @@ public final class MapScreen extends Screen {
     private static final int BUTTON = 20;
     private static final int FRAME = 16;
     private static final int PAN_STEP = 32;
-    /** Two presses this close in time and space make a double click, which pings the spot for everyone. */
+    /** Two presses this close in time and space make a double click, which pings the spot for everyone and pins a place. */
     private static final long DOUBLE_CLICK_MS = 300;
     private static final double DOUBLE_CLICK_SLOP = 4;
     private final MapStore store;
@@ -150,8 +152,7 @@ public final class MapScreen extends Screen {
             centerZ = player.z;
         }
         textures.update();
-        MapCanvas canvas = new MapCanvas(0, 0, width, height, centerX, centerZ, scale());
-        canvas.showOff = true;
+        MapCanvas canvas = canvas();
         graphics.enableScissor(0, 0, width, height);
         canvas.terrain(graphics, textures, ZOOMS[zoom] >= 0.5);
         ZoneHint.draw(graphics, canvas);
@@ -169,6 +170,8 @@ public final class MapScreen extends Screen {
         pose.popPose();
         Component tip = canvas.overlays(graphics, mouseX, mouseY, true);
         if (tip == null) tip = buildingTip;     // the signs over a building win its tooltip
+        Component pinTip = PinPainter.draw(graphics, canvas, mouseX, mouseY, false);
+        if (pinTip != null) tip = pinTip;
         Component peopleTip = MapPeople.draw(graphics, canvas, mouseX, mouseY);
         if (peopleTip != null) tip = peopleTip;
         canvas.player(graphics, mc.player, player.x, player.z, mc.player.getViewYRot(partialTick));
@@ -227,7 +230,8 @@ public final class MapScreen extends Screen {
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            pressing = onSheet(mouseX, mouseY) && waypointAtPointer(mouseX, mouseY) == null;
+            pressing = onSheet(mouseX, mouseY)
+                    && (waypointAtPointer(mouseX, mouseY) == null || placeAtPointer(mouseX, mouseY) != null);
             pressMoved = false;
             pressX = mouseX;
             pressY = mouseY;
@@ -237,7 +241,7 @@ public final class MapScreen extends Screen {
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
-    /** A press and release without dragging is a click; the second click close to the first pings the spot. */
+    /** A press and release without dragging is a click; the second click close to the first pings the spot, and pins the place there. */
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && pressing) {
@@ -246,7 +250,7 @@ public final class MapScreen extends Screen {
             else if (clickWaiting && pressTime - clickTime <= DOUBLE_CLICK_MS
                     && Math.hypot(pressX - clickX, pressY - clickY) <= DOUBLE_CLICK_SLOP) {
                 clickWaiting = false;
-                if (FrontierMapApi.hudVisible()) PingRings.send(Mth.floor(blockX(pressX)), Mth.floor(blockZ(pressY)));
+                if (FrontierMapApi.hudVisible()) ping(pressX, pressY);
             } else {
                 clickWaiting = true;
                 clickX = pressX;
@@ -257,10 +261,31 @@ public final class MapScreen extends Screen {
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
+    private void ping(double mouseX, double mouseY) {
+        MapPlace place = placeAtPointer(mouseX, mouseY);
+        if (place != null) MapPins.toggle(place);
+        else PingRings.send(Mth.floor(blockX(mouseX)), Mth.floor(blockZ(mouseY)));
+    }
+
+    /** The place to pin under the pointer: the one the player has pinned, a mark that is a place, or a place name. */
+    private MapPlace placeAtPointer(double mouseX, double mouseY) {
+        MapCanvas canvas = canvas();
+        PinBoard.Pin mine = MapPins.mine();
+        if (mine != null && PinPainter.hits(canvas, mine, mouseX, mouseY)) return new MapPlace(mine.place(), mine.x(), mine.z());
+        MapPlace mark = canvas.placeMarkAt(mouseX, mouseY);
+        if (mark != null) return mark;
+        MapLabel label = LabelPainter.labelAt(mouseX, mouseY);
+        return label == null ? null : MapPlace.of(label, Mth.floor(blockX(mouseX)), Mth.floor(blockZ(mouseY)));
+    }
+
     private Waypoint waypointAtPointer(double mouseX, double mouseY) {
+        return canvas().waypointAt(mouseX, mouseY);
+    }
+
+    private MapCanvas canvas() {
         MapCanvas canvas = new MapCanvas(0, 0, width, height, centerX, centerZ, scale());
         canvas.showOff = true;
-        return canvas.waypointAt(mouseX, mouseY);
+        return canvas;
     }
 
     private boolean onSheet(double mouseX, double mouseY) {
