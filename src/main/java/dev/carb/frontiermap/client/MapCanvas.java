@@ -429,7 +429,7 @@ final class MapCanvas {
     /**
      * An animal's own picture with a 1 px outline hugging its shape, a little larger than a face so it reads: brass
      * for the player's own animals, silver for the others', grey for the remembered ones (the outline is in the
-     * texture, {@code tools/gen_map_creature_icons.py}). {@code count} above one: a herd, with its number in the corner.
+     * texture). {@code count} above one: a herd, with its number in the corner.
      * Skipped when out of the view. True when the pointer is on it.
      */
     boolean creature(GuiGraphics g, ResourceLocation icon, double px, double pz, float alpha,

@@ -14,7 +14,7 @@ public record MapIcon(ResourceLocation texture, int width, int height, int ancho
     }
     /**
      * The sign of an owned animal, {@code textures/gui/icon/<kind>_<mine|other|stale>_o.png}: 8 px of picture with its
-     * 1 px metal outline, drawn 1:1 at 10 px like the animals of the map's own list ({@code tools/gen_map_creature_icons.py}).
+     * 1 px metal outline, drawn 1:1 at 10 px like the animals of the map's own list.
      */
     public static MapIcon creature(String kind, String side, float opacity) {
         return new MapIcon(ResourceLocation.fromNamespaceAndPath("frontier_map", "textures/gui/icon/" + kind + "_" + side + "_o.png"),

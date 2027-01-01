@@ -233,7 +233,7 @@ public final class MapPeople {
         return creatureTip(count + " \u00d7 " + kind, null, owner, stale);
     }
 
-    /** The signs are pictures with their outline already in them (tools/gen_map_creature_icons.py): brass, silver or grey. */
+    /** The signs are pictures with their outline already in them: brass, silver or grey. */
     private static final Map<String, ResourceLocation> ICONS = new java.util.HashMap<>();
 
     private static ResourceLocation icon(EntityType<?> type, boolean mine, boolean stale) {
